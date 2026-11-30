@@ -65,6 +65,7 @@ server.
 | Profile | Use it for |
 |---|---|
 | `local` (default) | Free and private, no API keys |
+| `openai` | GPT-6 Luna for every phase: a whole report for cents |
 | `hybrid` | The cloud plans and writes, local models do the bulk work |
 | `cloud` | Best quality |
 

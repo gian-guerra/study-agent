@@ -1,3 +1,4 @@
+import os
 from types import SimpleNamespace
 
 import litellm
@@ -188,3 +189,12 @@ def test_fake_llm_replies_per_role_in_order_and_records_calls():
     assert [c.role for c in fake.calls] == ["writer", "writer"]
     with pytest.raises(AssertionError, match="no response left for the writer role"):
         fake.complete("writer", ASK, Capital)
+
+
+def test_an_empty_key_in_env_counts_as_missing(monkeypatch):
+    from study_agent.config import ModelConfig
+    from study_agent.llm import missing_keys
+
+    monkeypatch.setenv("OPENAI_API_KEY", "")
+    assert missing_keys(ModelConfig(model="openai/gpt-6-luna")) == ["OPENAI_API_KEY"]
+    assert os.environ["OPENAI_API_KEY"] == ""  # left as it was

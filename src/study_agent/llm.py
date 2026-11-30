@@ -11,6 +11,7 @@ therefore a configuration change; no stage code changes.
 """
 
 import json
+import os
 import re
 import time
 from collections.abc import Callable
@@ -100,7 +101,14 @@ def missing_keys(config: ModelConfig) -> list[str]:
 
     Base URLs don't count: they have defaults (Ollama on localhost) or come from `api_base`.
     """
-    missing = litellm.validate_environment(model=config.model).get("missing_keys", [])
+    # LiteLLM counts an empty key (`OPENAI_API_KEY=` in .env) as set, so hide empty ones.
+    empty = {k: v for k, v in os.environ.items() if k.endswith("_KEY") and not v.strip()}
+    for k in empty:
+        del os.environ[k]
+    try:
+        missing = litellm.validate_environment(model=config.model).get("missing_keys", [])
+    finally:
+        os.environ.update(empty)
     return [k for k in missing if not k.endswith("_API_BASE")]
 
 

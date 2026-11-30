@@ -37,6 +37,12 @@ model = "anthropic/claude-haiku-5-5"  # a different model from the writer, and c
 [profiles.cloud.cheap]
 model = "anthropic/claude-haiku-5-5"
 
+# OpenAI's cheapest GPT-6 ($0.10/M in, $0.50/M out): a whole report costs cents. If quality
+# shows the limit, move the writer up first (SA_WRITER_MODEL=openai/gpt-6-sol, 20x the price).
+[profiles.openai.default]
+model = "openai/gpt-6-luna"
+temperature = 0.2
+
 # Pay only where quality shows: the cloud plans and writes, local models do the bulk work.
 [profiles.hybrid.default]
 model = "ollama_chat/qwen3:14b"
