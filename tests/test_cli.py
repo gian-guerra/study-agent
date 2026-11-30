@@ -30,3 +30,11 @@ def test_config_warns_about_missing_provider_keys(monkeypatch):
     finally:
         get_settings.cache_clear()
     assert "⚠ needs ANTHROPIC_API_KEY" in result.output
+
+
+def test_plan_reports_an_invalid_brief_without_calling_a_model(tmp_path):
+    brief = tmp_path / "brief.md"
+    brief.write_text("---\ngoal: G\n---\n")
+    result = runner.invoke(app, ["plan", str(brief)])
+    assert result.exit_code == 1
+    assert "topic: Field required" in result.output
