@@ -10,6 +10,7 @@ import pytest
 
 from study_agent.brief import load_brief
 from study_agent.graph import (
+    DRAFT_FILE,
     EVIDENCE_FILE,
     LIBRARY_EVIDENCE_FILE,
     PLAN_FILE,
@@ -196,7 +197,13 @@ def test_library_evidence_is_gathered_after_planning_and_saved(tmp_path: Path):
         ]
     }
     ids = [c.id for c in OS.rubric]
-    llm = FakeLLM({"planner": [plan_for(*ids)], "cheap": [extraction]})
+    llm = FakeLLM(
+        {
+            "planner": [plan_for(*ids)],
+            "cheap": [extraction],
+            "writer": [{"text": "The dispatcher hands the CPU to the chosen process [1]."}],
+        }
+    )
     with session(tmp_path, llm, library=library) as graph:
         result = start_run(graph, OS, "r1")
     (item,) = result.state["library_evidence"]
@@ -207,6 +214,10 @@ def test_library_evidence_is_gathered_after_planning_and_saved(tmp_path: Path):
     assert merged.id == 1
     assert result.state["merge_report"].gaps == []
     assert (tmp_path / "r1" / EVIDENCE_FILE).exists()
+    (section,) = result.state["draft"].sections
+    assert section.cited == [1]
+    report = (tmp_path / "r1" / DRAFT_FILE).read_text()
+    assert "[1] osc.pdf, p. 7." in report
 
 
 def test_a_brief_without_library_never_touches_it(tmp_path: Path):

@@ -94,6 +94,7 @@ def _run(step, approve: bool = False) -> None:
             embedder.embed_documents,
             approve=approve,
             dedupe_threshold=settings.dedupe_threshold,
+            outputs_dir=settings.outputs_dir,
         )
         try:
             result = step(graph)
@@ -111,8 +112,10 @@ def _run(step, approve: bool = False) -> None:
     else:
         _print_plan(state["plan"])
         _print_evidence(state)
+        _print_draft(state)
         typer.secho(f"\nRun {result.run_id} finished.", bold=True)
-        typer.echo(f"  Files: {settings.runs_dir / result.run_id}")
+        typer.echo(f"  Report: {settings.outputs_dir / state['brief'].slug / 'report.md'}")
+        typer.echo(f"  Run files: {settings.runs_dir / result.run_id}")
     _print_usage(llm.usage)
 
 
@@ -144,6 +147,21 @@ def _print_evidence(state: State) -> None:
         typer.secho(
             f"  {section.title}: {total} claims  [{top}]{flag}", fg="yellow" if flag else None
         )
+
+
+def _print_draft(state: State) -> None:
+    draft = state.get("draft")
+    if not draft:
+        return
+    typer.secho("\nreport", bold=True)
+    for s in draft.sections:
+        if s.gap:
+            typer.secho(f"  {s.title}: gap, no evidence", fg="red")
+            continue
+        line = f"  {s.title}: {len(s.text.split())} words, cites {len(s.cited)} evidence items"
+        if s.invalid_citations:
+            line += f"  ⚠ removed citations to evidence it wasn't given: {s.invalid_citations}"
+        typer.secho(line, fg="yellow" if s.invalid_citations else None)
 
 
 def _print_rubric(rubric: list[Criterion], topic: str, label: str) -> None:
