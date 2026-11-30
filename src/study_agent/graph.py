@@ -1,0 +1,150 @@
+"""The pipeline as a LangGraph graph, with a checkpoint after every node.
+
+Checkpoints live in SQLite (`runs/checkpoints.sqlite`), one thread per run, so a run can
+stop and resume in another process, hours later. That is what the rubric approval pause
+needs: the run stops after writing a generated rubric, I edit `runs/<run-id>/rubric.md`,
+and `sa resume <run-id>` plans from my version.
+
+    brief -> rubric -> approve_rubric (pauses if generated) -> plan -> END
+
+Later stages (library RAG, merge, writer, evaluator) are added here as they are built.
+"""
+
+import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
+from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.state import CompiledStateGraph
+from langgraph.types import Command, interrupt
+from pydantic import BaseModel
+
+from study_agent import state as state_module
+from study_agent.llm import LLM
+from study_agent.rubric import load_rubric, render_rubric
+from study_agent.stages.planner import make_plan, rubric_for
+from study_agent.state import Brief, State
+
+RUBRIC_FILE = "rubric.md"
+PLAN_FILE = "plan.json"
+
+
+# --- Checkpoints -----------------------------------------------------------------------------
+
+
+def _state_models() -> list[tuple[str, str]]:
+    """Every Pydantic model in state.py. LangGraph only restores types it is told about."""
+    return [
+        (obj.__module__, obj.__name__)
+        for obj in vars(state_module).values()
+        if isinstance(obj, type)
+        and issubclass(obj, BaseModel)
+        and obj.__module__ == state_module.__name__
+    ]
+
+
+@contextmanager
+def checkpointer(runs_dir: Path) -> Iterator[SqliteSaver]:
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(runs_dir / "checkpoints.sqlite", check_same_thread=False)
+    try:
+        serde = JsonPlusSerializer(allowed_msgpack_modules=_state_models())
+        yield SqliteSaver(conn, serde=serde)
+    finally:
+        conn.close()
+
+
+# --- Graph -----------------------------------------------------------------------------------
+
+
+def build_graph(
+    llm: LLM, runs_dir: Path, checkpoints: SqliteSaver, approve: bool = False
+) -> CompiledStateGraph:
+    """`approve=True` accepts a generated rubric without pausing (`sa run --yes`)."""
+
+    def rubric(state: State) -> State:
+        criteria, generated = rubric_for(state["brief"], llm)
+        return {"rubric": criteria, "rubric_generated": generated}
+
+    def approve_rubric(state: State) -> State:
+        if not state["rubric_generated"] or approve:
+            return {}
+        path = runs_dir / state["run_id"] / RUBRIC_FILE
+        # On resume LangGraph runs this node again from the top. Writing the file only when
+        # it's missing keeps my edits instead of overwriting them with the generated rubric.
+        if not path.exists():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(render_rubric(state["rubric"], title=state["brief"].topic))
+        interrupt({"rubric_path": str(path)})
+        # Resumed: read my version. A RubricError leaves the run paused, so I can fix the file
+        # and resume again.
+        return {"rubric": load_rubric(path)}
+
+    def plan(state: State) -> State:
+        result = make_plan(state["brief"], state["rubric"], llm)
+        path = runs_dir / state["run_id"] / PLAN_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(result.model_dump_json(indent=2))
+        return {"plan": result}
+
+    graph = StateGraph(State)
+    graph.add_node("rubric", rubric)
+    graph.add_node("approve_rubric", approve_rubric)
+    graph.add_node("plan", plan)
+    graph.add_edge(START, "rubric")
+    graph.add_edge("rubric", "approve_rubric")
+    graph.add_edge("approve_rubric", "plan")
+    graph.add_edge("plan", END)
+    return graph.compile(checkpointer=checkpoints)
+
+
+# --- Runs ------------------------------------------------------------------------------------
+
+
+class RunError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class RunResult:
+    run_id: str
+    state: State
+    paused_at: str | None  # the node waiting for me, or None when the run finished
+    rubric_path: Path | None = None  # set when paused for rubric approval
+
+
+def new_run_id(brief: Brief, now: datetime | None = None) -> str:
+    return f"{(now or datetime.now()):%Y-%m-%d-%H%M%S}-{brief.slug}"
+
+
+def _config(run_id: str) -> dict:
+    return {"configurable": {"thread_id": run_id}}
+
+
+def _result(graph: CompiledStateGraph, run_id: str) -> RunResult:
+    snapshot = graph.get_state(_config(run_id))
+    if not snapshot.next:
+        return RunResult(run_id, snapshot.values, None)
+    payload = snapshot.interrupts[0].value if snapshot.interrupts else {}
+    path = payload.get("rubric_path")
+    return RunResult(run_id, snapshot.values, snapshot.next[0], Path(path) if path else None)
+
+
+def start_run(graph: CompiledStateGraph, brief: Brief, run_id: str) -> RunResult:
+    graph.invoke({"brief": brief, "run_id": run_id}, _config(run_id))
+    return _result(graph, run_id)
+
+
+def resume_run(graph: CompiledStateGraph, run_id: str) -> RunResult:
+    snapshot = graph.get_state(_config(run_id))
+    if not snapshot.values:
+        raise RunError(f"no run named {run_id!r}")
+    if not snapshot.next:
+        raise RunError(f"run {run_id!r} has already finished")
+    graph.invoke(Command(resume=True), _config(run_id))
+    return _result(graph, run_id)

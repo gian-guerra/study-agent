@@ -182,6 +182,7 @@ class State(TypedDict, total=False):
     their stages.
     """
 
+    run_id: str  # names the run's folder (runs/<run-id>/) and its checkpoint thread
     brief: Brief
     rubric: list[Criterion]
     rubric_generated: bool  # true: pause for approval before research
