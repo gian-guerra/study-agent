@@ -8,9 +8,18 @@ from dotenv import load_dotenv
 
 from study_agent.brief import BriefError, load_brief
 from study_agent.config import get_library_settings, get_settings
+from study_agent.graph import (
+    RunError,
+    build_graph,
+    checkpointer,
+    new_run_id,
+    resume_run,
+    start_run,
+)
 from study_agent.llm import LiteLLMClient, LLMError, Usage, missing_keys
-from study_agent.rubric import render_rubric
+from study_agent.rubric import RubricError, render_rubric
 from study_agent.stages.planner import PlannerError, make_plan, rubric_for
+from study_agent.state import Criterion, Plan
 
 app = typer.Typer(
     help="A study and research agent: a cited report and a cheatsheet from a brief.",
@@ -27,7 +36,7 @@ def fail(message: str) -> typer.Exit:
 def plan(
     brief_path: Annotated[Path, typer.Argument(metavar="BRIEF", help="The brief (.md).")],
 ) -> None:
-    """Show the rubric and research plan for a brief, without researching anything."""
+    """Preview the rubric and research plan for a brief. No pause, nothing saved."""
     try:
         brief = load_brief(brief_path)
         llm = LiteLLMClient.from_settings(get_settings())
@@ -36,9 +45,66 @@ def plan(
     except (BriefError, LLMError, PlannerError) as e:
         raise fail(str(e)) from None
 
-    label = "generated rubric (you will be asked to approve it)" if generated else "rubric"
+    _print_rubric(rubric, brief.topic, "generated rubric" if generated else "rubric")
+    _print_plan(result)
+    _print_usage(llm.usage)
+
+
+@app.command()
+def run(
+    brief_path: Annotated[Path, typer.Argument(metavar="BRIEF", help="The brief (.md).")],
+    yes: Annotated[
+        bool, typer.Option("--yes", "-y", help="Accept a generated rubric without pausing.")
+    ] = False,
+) -> None:
+    """Run the pipeline for a brief. Pauses for approval when the rubric is generated."""
+    try:
+        brief = load_brief(brief_path)
+    except BriefError as e:
+        raise fail(str(e)) from None
+    run_id = new_run_id(brief)
+    _run(lambda graph: start_run(graph, brief, run_id), approve=yes)
+
+
+@app.command()
+def resume(
+    run_id: Annotated[str, typer.Argument(help="The run to continue (its folder in runs/).")],
+) -> None:
+    """Continue a paused run, e.g. after editing its rubric.md."""
+    _run(lambda graph: resume_run(graph, run_id))
+
+
+def _run(step, approve: bool = False) -> None:
+    settings = get_settings()
+    llm = LiteLLMClient.from_settings(settings)
+    with checkpointer(settings.runs_dir) as checkpoints:
+        graph = build_graph(llm, settings.runs_dir, checkpoints, approve=approve)
+        try:
+            result = step(graph)
+        except RubricError as e:
+            raise fail(f"{e}\nFix the rubric file, then run `sa resume` again.") from None
+        except (LLMError, PlannerError, RunError) as e:
+            raise fail(str(e)) from None
+
+    state = result.state
+    if result.paused_at == "approve_rubric":
+        _print_rubric(state["rubric"], state["brief"].topic, "generated rubric")
+        typer.secho("Paused for your approval.", bold=True, fg="yellow")
+        typer.echo(f"  Edit (or just read) {result.rubric_path}")
+        typer.echo(f"  then continue with: sa resume {result.run_id}")
+    else:
+        _print_plan(state["plan"])
+        typer.secho(f"\nRun {result.run_id} finished.", bold=True)
+        typer.echo(f"  Files: {settings.runs_dir / result.run_id}")
+    _print_usage(llm.usage)
+
+
+def _print_rubric(rubric: list[Criterion], topic: str, label: str) -> None:
     typer.secho(f"\n{label}\n", bold=True)
-    typer.echo(render_rubric(rubric, title=brief.topic))
+    typer.echo(render_rubric(rubric, title=topic))
+
+
+def _print_plan(result: Plan) -> None:
     typer.secho("requirements", bold=True)
     for r in result.requirements:
         typer.echo(f"  - {r}")
@@ -48,7 +114,6 @@ def plan(
         typer.secho(f"  serves: {', '.join(s.criteria)}", dim=True)
         for q in s.questions:
             typer.echo(f"  ? {q}")
-    _print_usage(llm.usage)
 
 
 @app.command()
@@ -76,6 +141,8 @@ def config() -> None:
 
 
 def _print_usage(usage: Usage) -> None:
+    if not usage.calls:
+        return
     typer.secho("\nmodel usage", bold=True)
     for role, u in usage.by_role().items():
         cost = f"${u.cost:.4f}" if not u.unpriced_calls else "unpriced"

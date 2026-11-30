@@ -1,0 +1,149 @@
+"""The graph with a real SQLite checkpointer and a fake LLM. Each `session()` opens a new
+checkpointer and graph, as a new `sa` process would."""
+
+import logging
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from study_agent.brief import load_brief
+from study_agent.graph import (
+    PLAN_FILE,
+    RunError,
+    build_graph,
+    checkpointer,
+    new_run_id,
+    resume_run,
+    start_run,
+)
+from study_agent.llm import FakeLLM
+from study_agent.rubric import RubricError
+from study_agent.state import Plan
+
+EXAMPLES = Path(__file__).parent.parent / "briefs" / "examples"
+OS = load_brief(EXAMPLES / "operating-systems.md")
+CREATINE = load_brief(EXAMPLES / "creatine.md")
+
+GENERATED = {
+    "criteria": [
+        {"name": "Mechanism", "description": "Phosphocreatine and ATP", "weight": 40},
+        {"name": "Evidence on strength", "description": "What trials show", "weight": 35},
+        {"name": "Dosing and safety", "description": "Loading, maintenance, risks", "weight": 25},
+    ]
+}
+
+
+def plan_for(*criteria: str) -> dict:
+    return {
+        "requirements": [],
+        "sections": [
+            {
+                "id": "all",
+                "title": "All",
+                "purpose": "p",
+                "criteria": list(criteria),
+                "questions": ["What is creatine?"],
+            }
+        ],
+    }
+
+
+@contextmanager
+def session(runs: Path, llm: FakeLLM, approve: bool = False):
+    with checkpointer(runs) as checkpoints:
+        yield build_graph(llm, runs, checkpoints, approve=approve)
+
+
+def test_brief_with_a_rubric_runs_to_the_end_without_pausing(tmp_path: Path):
+    ids = [c.id for c in OS.rubric]
+    with session(tmp_path, FakeLLM({"planner": [plan_for(*ids)]})) as graph:
+        result = start_run(graph, OS, "r1")
+    assert result.paused_at is None
+    assert result.state["rubric"] == OS.rubric
+    saved = Plan.model_validate_json((tmp_path / "r1" / PLAN_FILE).read_text())
+    assert saved == result.state["plan"]
+
+
+def test_generated_rubric_pauses_then_my_edits_are_used_after_resuming(tmp_path: Path):
+    with session(tmp_path, FakeLLM({"planner": [GENERATED]})) as graph:
+        paused = start_run(graph, CREATINE, "r1")
+    assert paused.paused_at == "approve_rubric"
+    assert paused.rubric_path == tmp_path / "r1" / "rubric.md"
+    assert "plan" not in paused.state
+
+    # I drop "Dosing and safety" and rename a criterion, in my editor.
+    paused.rubric_path.write_text(
+        "## Mechanism (50%)\nPhosphocreatine and ATP.\n## Evidence on cognition (50%)\nTrials.\n"
+    )
+
+    planner = FakeLLM({"planner": [plan_for("mechanism", "evidence-on-cognition")]})
+    with session(tmp_path, planner) as graph:  # a new process
+        done = resume_run(graph, "r1")
+    assert done.paused_at is None
+    assert [c.id for c in done.state["rubric"]] == ["mechanism", "evidence-on-cognition"]
+    prompt = planner.calls[0].messages[-1]["content"]
+    assert "evidence-on-cognition" in prompt and "dosing" not in prompt
+
+
+def test_resuming_doesnt_overwrite_my_edits(tmp_path: Path):
+    with session(tmp_path, FakeLLM({"planner": [GENERATED]})) as graph:
+        paused = start_run(graph, CREATINE, "r1")
+    paused.rubric_path.write_text("## Only mine\n")
+    with session(tmp_path, FakeLLM({"planner": [plan_for("only-mine")]})) as graph:
+        resume_run(graph, "r1")
+    assert paused.rubric_path.read_text() == "## Only mine\n"
+
+
+def test_an_invalid_edit_keeps_the_run_paused_until_it_is_fixed(tmp_path: Path):
+    with session(tmp_path, FakeLLM({"planner": [GENERATED]})) as graph:
+        paused = start_run(graph, CREATINE, "r1")
+    paused.rubric_path.write_text("## A (70%)\n## B (70%)\n")
+    with session(tmp_path, FakeLLM({})) as graph, pytest.raises(RubricError, match="140%"):
+        resume_run(graph, "r1")
+
+    paused.rubric_path.write_text("## A (30%)\n## B (70%)\n")
+    with session(tmp_path, FakeLLM({"planner": [plan_for("a", "b")]})) as graph:
+        assert resume_run(graph, "r1").paused_at is None
+
+
+def test_yes_accepts_a_generated_rubric_without_pausing(tmp_path: Path):
+    llm = FakeLLM(
+        {"planner": [GENERATED, plan_for("mechanism", "evidence-on-strength", "dosing-and-safety")]}
+    )
+    with session(tmp_path, llm, approve=True) as graph:
+        result = start_run(graph, CREATINE, "r1")
+    assert result.paused_at is None
+    assert not (tmp_path / "r1" / "rubric.md").exists()
+
+
+def test_resume_errors(tmp_path: Path):
+    ids = [c.id for c in OS.rubric]
+    with session(tmp_path, FakeLLM({"planner": [plan_for(*ids)]})) as graph:
+        start_run(graph, OS, "done")
+        with pytest.raises(RunError, match="no run named 'nope'"):
+            resume_run(graph, "nope")
+        with pytest.raises(RunError, match="already finished"):
+            resume_run(graph, "done")
+
+
+def test_every_state_model_is_registered_for_checkpoints(tmp_path: Path, caplog):
+    # Unregistered types will be refused by a future LangGraph version.
+    with caplog.at_level(logging.WARNING):
+        with session(tmp_path, FakeLLM({"planner": [GENERATED]})) as graph:
+            start_run(graph, CREATINE, "r1")
+        with session(
+            tmp_path,
+            FakeLLM(
+                {"planner": [plan_for("mechanism", "evidence-on-strength", "dosing-and-safety")]}
+            ),
+        ) as graph:
+            resume_run(graph, "r1")
+    assert "unregistered type" not in caplog.text
+
+
+def test_run_ids_sort_by_time_and_name_the_topic():
+    assert new_run_id(CREATINE, datetime(2026, 11, 30, 9, 5, 7)) == (
+        "2026-11-30-090507-creatine-supplementation"
+    )
