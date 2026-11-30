@@ -34,7 +34,8 @@ cd ../RAG && docker compose up -d && cd -
 uv sync
 cp .env.example .env      # optional: models per role, API keys
 uv run sa config          # shows the agent's and the library's settings
-uv run pytest
+uv run pytest             # fast, no model calls
+uv run pytest -m llm      # real calls per profile; skips profiles without keys or models
 ```
 
 ## Choosing models

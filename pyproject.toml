@@ -43,7 +43,12 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
+# Tests that call real models are slow or cost money: run them with `pytest -m llm`.
+addopts = "-m 'not llm'"
+markers = ["llm: calls a real model (local Ollama or a cloud provider)"]
 filterwarnings = [
     # PyMuPDF SWIG bindings on Python 3.13, via not-trust-me-bro; harmless
     "ignore:builtin type .* has no __module__:DeprecationWarning",
+    # LiteLLM's own TypedDicts (GitHub Copilot auth), imported on the first real call; harmless
+    "ignore:Items? .* (is|are) using the `ReadOnly` qualifier:UserWarning",
 ]
