@@ -20,3 +20,19 @@ def test_opens_the_library_and_lists_its_sources():
         session.__exit__(None, None, None)
     assert isinstance(sources, dict)
     assert all(isinstance(n, int) and n > 0 for n in sources.values())
+
+
+def test_library_retrieves_passages_with_pages_for_a_question():
+    from study_agent.stages.library_rag import Library, LibraryError
+
+    library = Library(get_library_settings())
+    try:
+        if not library.sources():
+            pytest.skip("the library is empty")
+        chunks = library.retrieve("Why do people defer to high-status people?", None)
+    except LibraryError:
+        pytest.skip("Weaviate is not running (docker compose up -d in the RAG repo)")
+    finally:
+        library.close()
+    assert chunks
+    assert all(c.text and c.source and c.page_start >= 1 for c in chunks)

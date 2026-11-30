@@ -5,9 +5,9 @@ stop and resume in another process, hours later. That is what the rubric approva
 needs: the run stops after writing a generated rubric, I edit `runs/<run-id>/rubric.md`,
 and `sa resume <run-id>` plans from my version.
 
-    brief -> rubric -> approve_rubric (pauses if generated) -> plan -> END
+    brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag -> END
 
-Later stages (library RAG, merge, writer, evaluator) are added here as they are built.
+Later stages (merge, writer, evaluator) are added here as they are built.
 """
 
 import sqlite3
@@ -27,11 +27,13 @@ from pydantic import BaseModel
 from study_agent import state as state_module
 from study_agent.llm import LLM
 from study_agent.rubric import load_rubric, render_rubric
+from study_agent.stages.library_rag import Library, gather_library_evidence, library_sources
 from study_agent.stages.planner import make_plan, rubric_for
-from study_agent.state import Brief, State
+from study_agent.state import Brief, Evidence, LibraryReport, State
 
 RUBRIC_FILE = "rubric.md"
 PLAN_FILE = "plan.json"
+LIBRARY_EVIDENCE_FILE = "library-evidence.json"
 
 
 # --- Checkpoints -----------------------------------------------------------------------------
@@ -63,9 +65,19 @@ def checkpointer(runs_dir: Path) -> Iterator[SqliteSaver]:
 
 
 def build_graph(
-    llm: LLM, runs_dir: Path, checkpoints: SqliteSaver, approve: bool = False
+    llm: LLM,
+    runs_dir: Path,
+    checkpoints: SqliteSaver,
+    library: Library | None = None,
+    approve: bool = False,
 ) -> CompiledStateGraph:
-    """`approve=True` accepts a generated rubric without pausing (`sa run --yes`)."""
+    """`approve=True` accepts a generated rubric without pausing (`sa run --yes`).
+    `library` is only needed for briefs that search it."""
+
+    def save(state: State, name: str, content: str) -> None:
+        path = runs_dir / state["run_id"] / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
 
     def rubric(state: State) -> State:
         criteria, generated = rubric_for(state["brief"], llm)
@@ -87,20 +99,37 @@ def build_graph(
 
     def plan(state: State) -> State:
         result = make_plan(state["brief"], state["rubric"], llm)
-        path = runs_dir / state["run_id"] / PLAN_FILE
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(result.model_dump_json(indent=2))
+        save(state, PLAN_FILE, result.model_dump_json(indent=2))
         return {"plan": result}
+
+    def library_rag(state: State) -> State:
+        brief = state["brief"]
+        if brief.library == []:
+            return {"library_evidence": [], "library_report": LibraryReport()}
+        if library is None:
+            raise RuntimeError("this brief searches the library, but no library was given")
+        sources = library_sources(brief, library.sources)
+        evidence, report = gather_library_evidence(
+            brief, state["plan"], llm, library.retrieve, sources
+        )
+        save(state, LIBRARY_EVIDENCE_FILE, _dump(evidence))
+        return {"library_evidence": evidence, "library_report": report}
 
     graph = StateGraph(State)
     graph.add_node("rubric", rubric)
     graph.add_node("approve_rubric", approve_rubric)
     graph.add_node("plan", plan)
+    graph.add_node("library_rag", library_rag)
     graph.add_edge(START, "rubric")
     graph.add_edge("rubric", "approve_rubric")
     graph.add_edge("approve_rubric", "plan")
-    graph.add_edge("plan", END)
+    graph.add_edge("plan", "library_rag")
+    graph.add_edge("library_rag", END)
     return graph.compile(checkpointer=checkpoints)
+
+
+def _dump(evidence: list[Evidence]) -> str:
+    return "[\n" + ",\n".join(e.model_dump_json() for e in evidence) + "\n]\n"
 
 
 # --- Runs ------------------------------------------------------------------------------------
