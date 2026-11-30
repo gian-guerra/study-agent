@@ -311,15 +311,17 @@ on its own while debugging, without paying for the whole pipeline again.
 
 ## Build order
 
-Each milestone works end to end before the next one starts. The order puts the learning
-value first.
+Each milestone works end to end before the next one starts. The report is the core
+product, so it comes first. Its writer and evaluator loop is also the riskiest part and
+the one that tests the rubric design.
 
-1. **Cheatsheet from my library:** brief parsing, planner (including the generated rubric
-   and the approval pause), the library RAG adapter, cheatsheet, the cheatsheet check and
-   Anki export. `sa cheatsheet` works for any topic I have material on.
-2. **Research agent + evidence merge:** topics with nothing in my library, such as
+1. **Cited report from my library:** brief parsing, planner (including the generated
+   rubric and the approval pause), the library RAG adapter, evidence merge, the writer
+   and the evaluator loop. `sa run` works for any topic I have material on.
+2. **Research agent + cross-source merge:** topics with nothing in my library, such as
    creatine, now work too.
-3. **Report branch:** the writer plus the evaluator loop, with exit conditions.
+3. **Study branch:** cheatsheet, cheatsheet check and Anki export, running in parallel
+   with the report branch. `sa cheatsheet` runs it on its own.
 4. **Style pass + preservation check** (optional).
 5. **Evaluation set:** 3–5 topics I already know well, so I can judge accuracy myself.
    Track rubric score, citation validity (does each cited passage really say that?),

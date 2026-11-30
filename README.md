@@ -26,7 +26,7 @@ The full design is in [PLAN.md](PLAN.md).
 
 ## Status
 
-🚧 Planning. Next milestone: cheatsheets from the local library (`sa cheatsheet`).
+🚧 Planning. Next milestone: cited reports from the local library (`sa run`).
 
 ## License
 
