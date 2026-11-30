@@ -5,6 +5,7 @@ from typing import Annotated
 
 import typer
 from dotenv import load_dotenv
+from not_trust_me_bro.embeddings import Embedder
 
 from study_agent.brief import BriefError, load_brief
 from study_agent.config import get_library_settings, get_settings
@@ -82,7 +83,18 @@ def _run(step, approve: bool = False) -> None:
         checkpointer(settings.runs_dir) as checkpoints,
         open_library(get_library_settings()) as library,
     ):
-        graph = build_graph(llm, settings.runs_dir, checkpoints, library, approve=approve)
+        library_settings = get_library_settings()
+        # The library's own embedding model, loaded only if there is evidence to merge.
+        embedder = Embedder(library_settings.embedding_model)
+        graph = build_graph(
+            llm,
+            settings.runs_dir,
+            checkpoints,
+            library,
+            embedder.embed_documents,
+            approve=approve,
+            dedupe_threshold=settings.dedupe_threshold,
+        )
         try:
             result = step(graph)
         except RubricError as e:
@@ -105,24 +117,33 @@ def _run(step, approve: bool = False) -> None:
 
 
 def _print_evidence(state: State) -> None:
-    evidence, report = state.get("library_evidence", []), state.get("library_report")
-    if not report or not report.questions:
+    library, merge = state.get("library_report"), state.get("merge_report")
+    if not merge or not merge.before:
         return
-    typer.secho("\nlibrary evidence", bold=True)
-    typer.echo(
-        f"  {report.claims} claims from {report.passages} passages for {report.questions} questions"
-    )
-    if report.unverified_quotes:
-        typer.secho(
-            f"  {report.unverified_quotes} quotes didn't match their passage: "
-            "kept as low-confidence claims without a quote",
-            fg="yellow",
+    typer.secho("\nevidence", bold=True)
+    if library and library.questions:
+        typer.echo(
+            f"  library: {library.claims} claims from {library.passages} passages "
+            f"for {library.questions} questions"
         )
+        if library.unverified_quotes:
+            typer.secho(
+                f"  {library.unverified_quotes} quotes didn't match their passage: "
+                "kept as low-confidence claims without a quote",
+                fg="yellow",
+            )
+    typer.echo(f"  merged: {merge.after} claims ({merge.before - merge.after} duplicates removed)")
     for section in state["plan"].sections:
-        items = [e for e in evidence if section.id in e.sections]
-        typer.secho(f"  {section.title}: {len(items)} claims", bold=not items)
-        for e in items[:2]:
-            typer.echo(f"    - {e.claim}  [{e.source.citation()}]")
+        counts = merge.sources.get(section.id, {})
+        total = sum(counts.values())
+        if not total:
+            typer.secho(f"  {section.title}: no evidence (gap)", fg="red")
+            continue
+        top = ", ".join(f"{name} {n}" for name, n in list(counts.items())[:3])
+        flag = "  ⚠ one-sided" if section.id in merge.one_sided else ""
+        typer.secho(
+            f"  {section.title}: {total} claims  [{top}]{flag}", fg="yellow" if flag else None
+        )
 
 
 def _print_rubric(rubric: list[Criterion], topic: str, label: str) -> None:

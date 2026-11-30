@@ -10,6 +10,7 @@ import pytest
 
 from study_agent.brief import load_brief
 from study_agent.graph import (
+    EVIDENCE_FILE,
     LIBRARY_EVIDENCE_FILE,
     PLAN_FILE,
     RunError,
@@ -66,10 +67,17 @@ class FakeLibrary:
         return self.passages.get(question, [])
 
 
+def distinct_claims(texts):
+    """A fake embedding where no two claims are duplicates."""
+    return [[1.0 if i == n else 0.0 for i in range(len(texts))] for n in range(len(texts))]
+
+
 @contextmanager
 def session(runs: Path, llm: FakeLLM, approve: bool = False, library=None):
     with checkpointer(runs) as checkpoints:
-        yield build_graph(llm, runs, checkpoints, library or FakeLibrary(), approve=approve)
+        yield build_graph(
+            llm, runs, checkpoints, library or FakeLibrary(), distinct_claims, approve=approve
+        )
 
 
 def test_brief_with_a_rubric_runs_to_the_end_without_pausing(tmp_path: Path):
@@ -195,6 +203,10 @@ def test_library_evidence_is_gathered_after_planning_and_saved(tmp_path: Path):
     assert item.source.citation() == "osc.pdf, p. 7" and item.sections == ["all"]
     assert result.state["library_report"].claims == 1
     assert (tmp_path / "r1" / LIBRARY_EVIDENCE_FILE).exists()
+    (merged,) = result.state["evidence"]
+    assert merged.id == 1
+    assert result.state["merge_report"].gaps == []
+    assert (tmp_path / "r1" / EVIDENCE_FILE).exists()
 
 
 def test_a_brief_without_library_never_touches_it(tmp_path: Path):
@@ -206,3 +218,4 @@ def test_a_brief_without_library_never_touches_it(tmp_path: Path):
         result = start_run(graph, CREATINE, "r1")
     assert library.questions == []
     assert result.state["library_evidence"] == []
+    assert result.state["merge_report"].gaps == ["all"]  # no evidence yet: web comes later
