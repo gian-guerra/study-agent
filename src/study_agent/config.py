@@ -96,6 +96,11 @@ class Settings(BaseSettings):
     evaluator_model: str | None = None
     cheap_model: str | None = None
 
+    # Evidence merge: claims at least this similar (cosine, 0-1) are one claim. Measured on
+    # real claims: >= 0.95 is the same sentence, 0.90-0.95 the same idea reworded, < 0.89
+    # related but different points.
+    dedupe_threshold: float = 0.90
+
     # Where runs (state snapshots per stage) and finished outputs are written.
     runs_dir: Path = Path("runs")
     outputs_dir: Path = Path("outputs")

@@ -5,9 +5,10 @@ stop and resume in another process, hours later. That is what the rubric approva
 needs: the run stops after writing a generated rubric, I edit `runs/<run-id>/rubric.md`,
 and `sa resume <run-id>` plans from my version.
 
-    brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag -> END
+    brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag -> merge
+          -> END
 
-Later stages (merge, writer, evaluator) are added here as they are built.
+Later stages (writer, evaluator) are added here as they are built.
 """
 
 import sqlite3
@@ -28,12 +29,14 @@ from study_agent import state as state_module
 from study_agent.llm import LLM
 from study_agent.rubric import load_rubric, render_rubric
 from study_agent.stages.library_rag import Library, gather_library_evidence, library_sources
+from study_agent.stages.merge import Embed, merge_evidence
 from study_agent.stages.planner import make_plan, rubric_for
 from study_agent.state import Brief, Evidence, LibraryReport, State
 
 RUBRIC_FILE = "rubric.md"
 PLAN_FILE = "plan.json"
 LIBRARY_EVIDENCE_FILE = "library-evidence.json"
+EVIDENCE_FILE = "evidence.json"  # merged and numbered: what the writer cites
 
 
 # --- Checkpoints -----------------------------------------------------------------------------
@@ -69,10 +72,13 @@ def build_graph(
     runs_dir: Path,
     checkpoints: SqliteSaver,
     library: Library | None = None,
+    embed: Embed | None = None,
     approve: bool = False,
+    dedupe_threshold: float = 0.90,
 ) -> CompiledStateGraph:
     """`approve=True` accepts a generated rubric without pausing (`sa run --yes`).
-    `library` is only needed for briefs that search it."""
+    `library` is only needed for briefs that search it; `embed`, when there is evidence
+    to deduplicate."""
 
     def save(state: State, name: str, content: str) -> None:
         path = runs_dir / state["run_id"] / name
@@ -115,16 +121,28 @@ def build_graph(
         save(state, LIBRARY_EVIDENCE_FILE, _dump(evidence))
         return {"library_evidence": evidence, "library_report": report}
 
+    def merge(state: State) -> State:
+        evidence = state["library_evidence"]
+        if evidence and embed is None:
+            raise RuntimeError("there is evidence to merge, but no embedding function")
+        merged, report = merge_evidence(
+            evidence, state["plan"], embed or (lambda texts: []), dedupe_threshold
+        )
+        save(state, EVIDENCE_FILE, _dump(merged))
+        return {"evidence": merged, "merge_report": report}
+
     graph = StateGraph(State)
     graph.add_node("rubric", rubric)
     graph.add_node("approve_rubric", approve_rubric)
     graph.add_node("plan", plan)
     graph.add_node("library_rag", library_rag)
+    graph.add_node("merge", merge)
     graph.add_edge(START, "rubric")
     graph.add_edge("rubric", "approve_rubric")
     graph.add_edge("approve_rubric", "plan")
     graph.add_edge("plan", "library_rag")
-    graph.add_edge("library_rag", END)
+    graph.add_edge("library_rag", "merge")
+    graph.add_edge("merge", END)
     return graph.compile(checkpointer=checkpoints)
 
 

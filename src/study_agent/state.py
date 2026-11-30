@@ -132,6 +132,16 @@ class LibraryReport(Model):
     empty_questions: list[str] = []  # no passage helped
 
 
+class MergeReport(Model):
+    """What the evidence merge did, for the run summary."""
+
+    before: int
+    after: int  # the difference is duplicates removed
+    gaps: list[str]  # ids of sections with no evidence
+    sources: dict[str, dict[str, int]]  # section id -> claims per source, most first
+    one_sided: list[str]  # sections where one source gives most of the claims
+
+
 # --- Evaluation ------------------------------------------------------------------------------
 
 
@@ -200,6 +210,6 @@ class State(TypedDict, total=False):
     library_evidence: list[Evidence]
     library_report: LibraryReport
     evidence: list[Evidence]  # merged and numbered
-    gaps: list[str]  # ids of sections with no evidence
+    merge_report: MergeReport  # includes the gaps: sections with no evidence
     draft: str
     evaluations: list[Evaluation]  # one per revision round; the last is the current one
