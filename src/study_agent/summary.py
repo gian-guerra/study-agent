@@ -1,0 +1,122 @@
+"""The run summary: what each stage did, in one Markdown page.
+
+The CLI prints it and saves it as `runs/<run-id>/summary.md`, so comparing two runs (local
+against paid models, before and after a prompt change) means opening two files.
+"""
+
+from study_agent.llm import Usage
+from study_agent.state import State
+
+
+def render_summary(state: State, usage: Usage, origin: str = "") -> str:
+    brief = state["brief"]
+    lines = [f"# Run {state['run_id']}", "", f"**{brief.topic}**: {brief.goal}"]
+    if origin:
+        lines += ["", origin]
+    lines += _evidence(state) + _sections(state) + _evaluations(state) + _usage(usage)
+    return "\n".join(lines) + "\n"
+
+
+def _evidence(state: State) -> list[str]:
+    library, merge = state.get("library_report"), state.get("merge_report")
+    if not merge:
+        return []
+    lines = ["", "## Evidence", ""]
+    if library and library.questions:
+        lines.append(
+            f"- Library: {library.claims} claims from {library.passages} passages "
+            f"for {library.questions} questions."
+        )
+        if library.unverified_quotes:
+            lines.append(
+                f"- {library.unverified_quotes} quotes didn't match their passage: kept as "
+                "low-confidence claims without a quote."
+            )
+        if library.empty_questions:
+            lines.append(f"- {len(library.empty_questions)} questions found nothing useful.")
+    lines.append(f"- Merged: {merge.after} claims ({merge.before - merge.after} duplicates).")
+    if merge.one_sided:
+        lines.append(f"- One-sided (one source gives most claims): {', '.join(merge.one_sided)}.")
+    return lines
+
+
+def _sections(state: State) -> list[str]:
+    draft = state.get("draft")
+    if not draft:
+        return []
+    merge = state.get("merge_report")
+    lines = [
+        "",
+        "## Sections",
+        "",
+        "| Section | Words | Cites | Sources | Notes |",
+        "|---|---|---|---|---|",
+    ]
+    for s in draft.sections:
+        counts = merge.sources.get(s.id, {}) if merge else {}
+        sources = ", ".join(f"{name} {n}" for name, n in list(counts.items())[:2])
+        if s.gap:
+            lines.append(f"| {s.title} | | | | gap: no evidence |")
+            continue
+        notes = []
+        if merge and s.id in merge.one_sided:
+            notes.append("one-sided")
+        if s.invalid_citations:
+            notes.append(f"removed invalid citations {s.invalid_citations}")
+        words = len(s.text.split())
+        lines.append(f"| {s.title} | {words} | {len(s.cited)} | {sources} | {'; '.join(notes)} |")
+    return lines
+
+
+def _evaluations(state: State) -> list[str]:
+    evaluations = state.get("evaluations")
+    if not evaluations:
+        return []
+    rubric = state["rubric"]
+    lines = [
+        "",
+        "## Evaluation",
+        "",
+        "| Round | Score | Citations checked | Unsupported | Uncited claims | Fixes |",
+        "|---|---|---|---|---|---|",
+    ]
+    for n, e in enumerate(evaluations, 1):
+        lines.append(
+            f"| {n} | {e.total(rubric):g} | {e.citations_checked} | {e.unsupported} "
+            f"| {e.uncited_claims} | {len(e.fixes)} |"
+        )
+    if state.get("stop_reason"):
+        lines += ["", f"Stopped: {state['stop_reason']}."]
+    names = {c.id: c.name for c in rubric}
+    lines += ["", "Last round, per criterion:", ""]
+    lines += [
+        f"- {names.get(s.criterion, s.criterion)}: {s.score:g}/10" for s in evaluations[-1].scores
+    ]
+    return lines
+
+
+def _usage(usage: Usage) -> list[str]:
+    if not usage.calls:
+        return []
+    models: dict[str, set[str]] = {}
+    for c in usage.calls:
+        models.setdefault(c.role, set()).add(c.model)
+    lines = [
+        "",
+        "## Model usage (this command)",
+        "",
+        "| Role | Model | Calls | Tokens | Time | Cost |",
+        "|---|---|---|---|---|---|",
+    ]
+    unpriced = False
+    for role, u in usage.by_role().items():
+        unpriced |= bool(u.unpriced_calls)
+        cost = "unpriced" if u.unpriced_calls else f"${u.cost:.4f}"
+        lines.append(
+            f"| {role} | {', '.join(sorted(models[role]))} | {u.calls} "
+            f"| {u.input_tokens + u.output_tokens:,} | {u.seconds:.0f}s | {cost} |"
+        )
+    seconds = sum(c.seconds for c in usage.calls)
+    total = f"${usage.cost:.4f}" + (" + unpriced calls" if unpriced else "")
+    lines += ["", f"Total: {len(usage.calls)} calls, {seconds:.0f}s of model time, {total}."]
+    return lines

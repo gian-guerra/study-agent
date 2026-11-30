@@ -38,6 +38,23 @@ uv run pytest             # fast, no model calls
 uv run pytest -m llm      # real calls per profile; skips profiles without keys or models
 ```
 
+## Running
+
+```bash
+uv run sa plan briefs/examples/social-status.md    # preview the rubric and plan, saves nothing
+uv run sa run briefs/examples/social-status.md     # the whole pipeline
+uv run sa resume <run-id>                          # continue after approving a generated rubric
+uv run sa rerun <run-id> --from writer             # a new run from a stage of an old one
+```
+
+A run writes the report to `outputs/<topic>/report.md`. Its working files go in
+`runs/<run-id>/`: the rubric, the plan, the evidence, each round's draft, the evaluations,
+and `summary.md` (evidence per section, scores per round, tokens and cost per model).
+
+`rerun` reuses everything before the stage you name, with the models of the current
+settings. It's the cheap way to compare models: `SA_PROFILE=cloud uv run sa rerun <run-id>
+--from writer` writes from the evidence a local run already found.
+
 ## Choosing models
 
 Each phase of the pipeline (planner, researcher, writer, evaluator, cheap jobs) uses its own
@@ -60,7 +77,8 @@ For your own profiles, copy `models.toml`, edit it and set `SA_MODELS_FILE`.
 
 ## Status
 
-🚧 Planning. Next milestone: cited reports from the local library (`sa run`).
+Iteration 1 works: cited, rubric-checked reports from the local library. Next: web research
+(iteration 2), then the cheatsheet.
 
 ## License
 

@@ -5,10 +5,15 @@ stop and resume in another process, hours later. That is what the rubric approva
 needs: the run stops after writing a generated rubric, I edit `runs/<run-id>/rubric.md`,
 and `sa resume <run-id>` plans from my version.
 
+The checkpoints also let a run start again from a later stage (`sa rerun <run-id> --from
+merge`): a new run copies the state the old one had just before that stage, so debugging the
+writer doesn't repeat the retrieval, and the writer can switch models without searching again.
+
     brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag -> merge
           -> writer -> evaluate -> (revise -> evaluate)* -> finalize -> END
 """
 
+import shutil
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -42,8 +47,22 @@ EVALUATIONS_FILE = "evaluations.json"
 REPORT_FILE = "report.md"  # in outputs/<topic>/
 
 
+SUMMARY_FILE = "summary.md"
+
+
 def draft_file(round_: int) -> str:
     return f"draft-{round_}.md"  # one per round, to see what each revision changed
+
+
+# The stages a run can restart from, in order, with the node that runs just before each and
+# the readable file each one writes (copied to the new run when it comes before the restart).
+RESTART_POINTS = {
+    "plan": ("approve_rubric", PLAN_FILE),
+    "library_rag": ("plan", LIBRARY_EVIDENCE_FILE),
+    "merge": ("library_rag", EVIDENCE_FILE),
+    "writer": ("merge", draft_file(1)),
+    "evaluate": ("writer", EVALUATIONS_FILE),
+}
 
 
 # --- Checkpoints -----------------------------------------------------------------------------
@@ -254,6 +273,44 @@ def _result(graph: CompiledStateGraph, run_id: str) -> RunResult:
 
 def start_run(graph: CompiledStateGraph, brief: Brief, run_id: str) -> RunResult:
     graph.invoke({"brief": brief, "run_id": run_id}, _config(run_id))
+    return _result(graph, run_id)
+
+
+def restart_run(
+    graph: CompiledStateGraph,
+    source_run_id: str,
+    stage: str,
+    runs_dir: Path,
+    run_id: str | None = None,
+) -> RunResult:
+    """A new run that starts at `stage` with the state `source_run_id` had just before it.
+    The source run stays as it was."""
+    if stage not in RESTART_POINTS:
+        raise RunError(f"can't restart from {stage!r}; choose one of: {', '.join(RESTART_POINTS)}")
+    # History is newest first. The earliest match is the first time the run reached the stage
+    # (evaluate runs once per round; restarting from it means from the first draft).
+    reached = [s for s in graph.get_state_history(_config(source_run_id)) if s.next == (stage,)]
+    if not reached:
+        if not graph.get_state(_config(source_run_id)).values:
+            raise RunError(f"no run named {source_run_id!r}")
+        raise RunError(f"run {source_run_id!r} never reached {stage!r}")
+
+    values = reached[-1].values
+    run_id = run_id or new_run_id(values["brief"])
+    before, _ = RESTART_POINTS[stage]
+    graph.update_state(_config(run_id), {**values, "run_id": run_id}, as_node=before)
+
+    # Copy the readable files of the stages that won't run again, so the new run's folder
+    # tells the whole story.
+    source, target = runs_dir / source_run_id, runs_dir / run_id
+    target.mkdir(parents=True, exist_ok=True)
+    stages = list(RESTART_POINTS)
+    earlier = [RUBRIC_FILE] + [RESTART_POINTS[s][1] for s in stages[: stages.index(stage)]]
+    for name in earlier:
+        if (source / name).exists():
+            shutil.copy(source / name, target / name)
+
+    graph.invoke(None, _config(run_id))
     return _result(graph, run_id)
 
 
