@@ -56,7 +56,38 @@ Anything else: angle, depth, what I already know, what to skip.
 
 ## Pipeline
 
-Diagram: Study Agent Pipeline (FigJam board, kept privately).
+```mermaid
+flowchart LR
+    brief[/"Brief: topic, goal, optional rubric"/] --> planner["1. Planner"]
+    planner --> generated{"Rubric generated?"}
+    generated -->|"Yes"| approval["1b. I approve or edit"]
+    generated -->|"No"| libraryRag
+    generated -->|"No"| researchAgent
+    approval --> libraryRag["2a. Library RAG"]
+    approval --> researchAgent[["2b. Research agent"]]
+    libraryRag <--> library[("not_trust_me_bro")]
+    researchAgent <--> webTools{{"arxiv, Wikipedia, web"}}
+    libraryRag --> merge["3. Evidence merge"]
+    researchAgent --> merge
+
+    subgraph reportBranch ["Report branch"]
+        writer["4. Writer"] --> evaluator["5. Evaluator"]
+        evaluator --> passCheck{"Score met or 3 rounds?"}
+        passCheck -->|"No, fixes"| writer
+        passCheck -->|"Yes"| stylePass["6. Style pass (optional)"]
+        stylePass --> preserve{"7. Claims intact?"}
+    end
+
+    subgraph studyBranch ["Study branch"]
+        cheatsheet["S1. Cheatsheet"] --> sheetCheck{"S2. Accurate, jargon defined?"}
+        sheetCheck -->|"No, fixes"| cheatsheet
+    end
+
+    merge --> writer
+    merge --> cheatsheet
+    preserve --> reportOut[/"Cited report"/]
+    sheetCheck -->|"Yes"| sheetOut[/"Cheatsheet + Anki cards"/]
+```
 
 ```
 Brief (topic, goal, optional rubric)
