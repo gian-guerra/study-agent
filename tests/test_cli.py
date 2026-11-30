@@ -38,3 +38,11 @@ def test_plan_reports_an_invalid_brief_without_calling_a_model(tmp_path):
     result = runner.invoke(app, ["plan", str(brief)])
     assert result.exit_code == 1
     assert "topic: Field required" in result.output
+
+
+def test_rerun_reports_a_stage_the_run_never_reached(tmp_path, monkeypatch):
+    monkeypatch.setenv("SA_RUNS_DIR", str(tmp_path))
+    result = runner.invoke(app, ["rerun", "nope", "--from", "writer"])
+    assert result.exit_code == 1
+    assert "no run named 'nope'" in result.output
+    assert "sa resume" not in result.output  # a rerun error isn't fixed by resuming

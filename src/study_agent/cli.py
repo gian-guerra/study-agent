@@ -10,10 +10,13 @@ from not_trust_me_bro.embeddings import Embedder
 from study_agent.brief import BriefError, load_brief
 from study_agent.config import get_library_settings, get_settings
 from study_agent.graph import (
+    RESTART_POINTS,
+    SUMMARY_FILE,
     RunError,
     build_graph,
     checkpointer,
     new_run_id,
+    restart_run,
     resume_run,
     start_run,
 )
@@ -21,7 +24,8 @@ from study_agent.llm import LiteLLMClient, LLMError, Usage, missing_keys
 from study_agent.rubric import RubricError, render_rubric
 from study_agent.stages.library_rag import LibraryError, open_library
 from study_agent.stages.planner import PlannerError, make_plan, rubric_for
-from study_agent.state import Criterion, Plan, State
+from study_agent.state import Criterion, Plan
+from study_agent.summary import render_summary
 
 app = typer.Typer(
     help="A study and research agent: a cited report and a cheatsheet from a brief.",
@@ -76,7 +80,26 @@ def resume(
     _run(lambda graph: resume_run(graph, run_id))
 
 
-def _run(step, approve: bool = False) -> None:
+@app.command()
+def rerun(
+    run_id: Annotated[str, typer.Argument(help="The run to start from (its folder in runs/).")],
+    from_: Annotated[
+        str,
+        typer.Option("--from", help=f"The first stage to run again: {', '.join(RESTART_POINTS)}."),
+    ],
+) -> None:
+    """Start a new run from a stage of an old one, reusing everything before that stage.
+
+    The models come from the current settings, so `SA_PROFILE=cloud sa rerun <id> --from
+    writer` writes with a paid model from the evidence a local run already found.
+    """
+    _run(
+        lambda graph: restart_run(graph, run_id, from_, get_settings().runs_dir),
+        origin=f"Restarted from run {run_id} at the {from_} stage.",
+    )
+
+
+def _run(step, approve: bool = False, origin: str = "") -> None:
     settings = get_settings()
     llm = LiteLLMClient.from_settings(settings)
     with (
@@ -92,7 +115,9 @@ def _run(step, approve: bool = False) -> None:
             result = step(graph)
         except RubricError as e:
             raise fail(f"{e}\nFix the rubric file, then run `sa resume` again.") from None
-        except (LLMError, PlannerError, RunError, LibraryError) as e:
+        except RunError as e:
+            raise fail(str(e)) from None
+        except (LLMError, PlannerError, LibraryError) as e:
             raise fail(f"{e}\nThe run is saved: fix the cause, then `sa resume` it.") from None
 
     state = result.state
@@ -101,76 +126,14 @@ def _run(step, approve: bool = False) -> None:
         typer.secho("Paused for your approval.", bold=True, fg="yellow")
         typer.echo(f"  Edit (or just read) {result.rubric_path}")
         typer.echo(f"  then continue with: sa resume {result.run_id}")
+        _print_usage(llm.usage)
     else:
-        _print_plan(state["plan"])
-        _print_evidence(state)
-        _print_draft(state)
-        _print_evaluations(state)
-        typer.secho(f"\nRun {result.run_id} finished.", bold=True)
+        summary = render_summary(state, llm.usage, origin)
+        (settings.runs_dir / result.run_id / SUMMARY_FILE).write_text(summary)
+        typer.echo(summary)
+        typer.secho(f"Run {result.run_id} finished.", bold=True)
         typer.echo(f"  Report: {settings.outputs_dir / state['brief'].slug / 'report.md'}")
         typer.echo(f"  Run files: {settings.runs_dir / result.run_id}")
-    _print_usage(llm.usage)
-
-
-def _print_evidence(state: State) -> None:
-    library, merge = state.get("library_report"), state.get("merge_report")
-    if not merge or not merge.before:
-        return
-    typer.secho("\nevidence", bold=True)
-    if library and library.questions:
-        typer.echo(
-            f"  library: {library.claims} claims from {library.passages} passages "
-            f"for {library.questions} questions"
-        )
-        if library.unverified_quotes:
-            typer.secho(
-                f"  {library.unverified_quotes} quotes didn't match their passage: "
-                "kept as low-confidence claims without a quote",
-                fg="yellow",
-            )
-    typer.echo(f"  merged: {merge.after} claims ({merge.before - merge.after} duplicates removed)")
-    for section in state["plan"].sections:
-        counts = merge.sources.get(section.id, {})
-        total = sum(counts.values())
-        if not total:
-            typer.secho(f"  {section.title}: no evidence (gap)", fg="red")
-            continue
-        top = ", ".join(f"{name} {n}" for name, n in list(counts.items())[:3])
-        flag = "  ⚠ one-sided" if section.id in merge.one_sided else ""
-        typer.secho(
-            f"  {section.title}: {total} claims  [{top}]{flag}", fg="yellow" if flag else None
-        )
-
-
-def _print_draft(state: State) -> None:
-    draft = state.get("draft")
-    if not draft:
-        return
-    typer.secho("\nreport", bold=True)
-    for s in draft.sections:
-        if s.gap:
-            typer.secho(f"  {s.title}: gap, no evidence", fg="red")
-            continue
-        line = f"  {s.title}: {len(s.text.split())} words, cites {len(s.cited)} evidence items"
-        if s.invalid_citations:
-            line += f"  ⚠ removed citations to evidence it wasn't given: {s.invalid_citations}"
-        typer.secho(line, fg="yellow" if s.invalid_citations else None)
-
-
-def _print_evaluations(state: State) -> None:
-    evaluations = state.get("evaluations")
-    if not evaluations:
-        return
-    typer.secho("\nevaluation", bold=True)
-    for n, e in enumerate(evaluations, 1):
-        typer.echo(
-            f"  round {n}: {e.total(state['rubric']):g}/100, "
-            f"{e.citations_checked} citations checked, {e.unsupported} unsupported, "
-            f"{e.uncited_claims} uncited claims, {len(e.fixes)} fixes"
-        )
-    typer.secho(f"  {state['stop_reason']}", dim=True)
-    for s in evaluations[-1].scores:
-        typer.echo(f"    {s.criterion}: {s.score:g}/10")
 
 
 def _print_rubric(rubric: list[Criterion], topic: str, label: str) -> None:

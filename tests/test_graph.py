@@ -20,6 +20,7 @@ from study_agent.graph import (
     checkpointer,
     draft_file,
     new_run_id,
+    restart_run,
     resume_run,
     start_run,
 )
@@ -240,6 +241,96 @@ def test_a_brief_without_library_never_touches_it(tmp_path: Path):
     assert library.questions == []
     assert result.state["library_evidence"] == []
     assert result.state["merge_report"].gaps == ["all"]  # no evidence yet: web comes later
+
+
+def creatine_chunk():
+    from not_trust_me_bro.retrieval import RetrievedChunk
+
+    return RetrievedChunk(
+        text="Creatine raises phosphocreatine.",
+        source="c.pdf",
+        page_start=2,
+        page_end=2,
+        section="",
+        chunk_index=1,
+        score=1.0,
+    )
+
+
+EXTRACTION = {
+    "claims": [{"passage": 1, "claim": "Raises PCr", "quote": "Creatine raises phosphocreatine."}]
+}
+
+
+def passing_evaluation():
+    ids = [c.id for c in OS.rubric]
+    return [
+        {"scores": [{"criterion": i, "score": 9, "justification": "j"} for i in ids]},
+        {"citations": [{"sentence": "s", "cited": [1], "verdict": "supported"}]},
+    ]
+
+
+def finished_run(runs: Path) -> None:
+    """A run named "source" that went through every stage once."""
+    llm = FakeLLM(
+        {
+            "planner": [plan_for(*[c.id for c in OS.rubric])],
+            "cheap": [EXTRACTION],
+            "writer": [{"text": "Local draft [1]."}],
+            "evaluator": passing_evaluation(),
+        }
+    )
+    library = FakeLibrary({"What is creatine?": [creatine_chunk()]})
+    with session(runs, llm, library=library) as graph:
+        start_run(graph, OS, "source")
+
+
+def test_a_rerun_from_the_writer_reuses_the_evidence_and_keeps_the_source(tmp_path: Path):
+    finished_run(tmp_path)
+    library = FakeLibrary()
+    # Only the writer and the evaluator are called: no planner, no extraction.
+    llm = FakeLLM({"writer": [{"text": "Paid draft [1]."}], "evaluator": passing_evaluation()})
+    with session(tmp_path, llm, library=library) as graph:
+        result = restart_run(graph, "source", "writer", tmp_path, run_id="again")
+        source = graph.get_state({"configurable": {"thread_id": "source"}}).values
+
+    assert library.questions == []
+    assert {c.role for c in llm.calls} == {"writer", "evaluator"}
+    assert result.run_id == "again" and result.paused_at is None
+    assert result.state["run_id"] == "again"
+    assert result.state["evidence"] == source["evidence"]
+    assert result.state["draft"].sections[0].text == "Paid draft [1]."
+    assert source["draft"].sections[0].text == "Local draft [1]."  # untouched
+    # The earlier stages' files are copied, so the new folder tells the whole story.
+    folder = tmp_path / "again"
+    assert {p.name for p in folder.iterdir()} >= {
+        PLAN_FILE,
+        LIBRARY_EVIDENCE_FILE,
+        EVIDENCE_FILE,
+        draft_file(1),
+        "evaluations.json",
+    }
+    assert "Paid draft" in (folder / draft_file(1)).read_text()
+
+
+def test_a_rerun_from_evaluate_starts_at_the_first_draft(tmp_path: Path):
+    finished_run(tmp_path)
+    llm = FakeLLM({"evaluator": passing_evaluation()})
+    with session(tmp_path, llm) as graph:
+        result = restart_run(graph, "source", "evaluate", tmp_path, run_id="again")
+    assert len(result.state["evaluations"]) == 1
+    assert (tmp_path / "again" / draft_file(1)).exists()  # copied, not rewritten
+
+
+def test_rerun_errors(tmp_path: Path):
+    with session(tmp_path, FakeLLM({"planner": [GENERATED]})) as graph:
+        start_run(graph, CREATINE, "paused")  # waits for rubric approval
+        with pytest.raises(RunError, match="choose one of: plan, library_rag"):
+            restart_run(graph, "paused", "rubric", tmp_path)
+        with pytest.raises(RunError, match="no run named 'nope'"):
+            restart_run(graph, "nope", "merge", tmp_path)
+        with pytest.raises(RunError, match="never reached 'merge'"):
+            restart_run(graph, "paused", "merge", tmp_path)
 
 
 def test_the_evaluator_loop_revises_then_stops(tmp_path: Path):

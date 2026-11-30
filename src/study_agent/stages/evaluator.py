@@ -204,7 +204,8 @@ def next_step(
     if score >= target and not last.citation_problems:
         return "done", f"reached the target ({score:g} ≥ {target:g}) with no citation problems"
     if len(evaluations) >= max_rounds:
-        return "done", f"stopped after {max_rounds} rounds (score {score:g})"
+        rounds = "1 round" if max_rounds == 1 else f"{max_rounds} rounds"
+        return "done", f"stopped after {rounds} (score {score:g})"
     if not last.fixes:
         return "done", f"nothing left to fix (score {score:g})"
     if len(evaluations) >= 2:
