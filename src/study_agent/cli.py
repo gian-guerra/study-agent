@@ -4,6 +4,7 @@ import typer
 from dotenv import load_dotenv
 
 from study_agent.config import get_library_settings, get_settings
+from study_agent.llm import missing_keys
 
 app = typer.Typer(
     help="A study and research agent: a cited report and a cheatsheet from a brief.",
@@ -35,6 +36,8 @@ def config() -> None:
             extras.append(f"api_base={m.api_base}")
         extras += [f"{k}={v}" for k, v in m.params.items()]
         typer.echo(f"  {role:<10} {m.model}  ({', '.join(extras)})")
+        if missing := missing_keys(m):
+            typer.secho(f"             ⚠ needs {', '.join(missing)}", fg="yellow")
     typer.secho("library: not-trust-me-bro (NTMB_)", bold=True)
     for name, value in get_library_settings().model_dump().items():
         typer.echo(f"  {name}: {value}")
