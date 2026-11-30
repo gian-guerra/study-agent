@@ -9,8 +9,8 @@ The checkpoints also let a run start again from a later stage (`sa rerun <run-id
 merge`): a new run copies the state the old one had just before that stage, so debugging the
 writer doesn't repeat the retrieval, and the writer can switch models without searching again.
 
-    brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag -> merge
-          -> writer -> evaluate -> (revise -> evaluate)* -> finalize -> END
+    brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag -> research
+          -> merge -> writer -> evaluate -> (revise -> evaluate)* -> finalize -> END
 """
 
 import shutil
@@ -36,12 +36,14 @@ from study_agent.stages.evaluator import evaluate, next_step, revise
 from study_agent.stages.library_rag import Library, gather_library_evidence, library_sources
 from study_agent.stages.merge import Embed, merge_evidence
 from study_agent.stages.planner import make_plan, rubric_for
+from study_agent.stages.research import Toolbox, gather_web_evidence
 from study_agent.stages.writer import render_report, write_draft
-from study_agent.state import Brief, Evidence, LibraryReport, State
+from study_agent.state import Brief, Evidence, LibraryReport, ResearchReport, State
 
 RUBRIC_FILE = "rubric.md"
 PLAN_FILE = "plan.json"
 LIBRARY_EVIDENCE_FILE = "library-evidence.json"
+WEB_EVIDENCE_FILE = "web-evidence.json"
 EVIDENCE_FILE = "evidence.json"  # merged and numbered: what the writer cites
 EVALUATIONS_FILE = "evaluations.json"
 REPORT_FILE = "report.md"  # in outputs/<topic>/
@@ -59,7 +61,8 @@ def draft_file(round_: int) -> str:
 RESTART_POINTS = {
     "plan": ("approve_rubric", PLAN_FILE),
     "library_rag": ("plan", LIBRARY_EVIDENCE_FILE),
-    "merge": ("library_rag", EVIDENCE_FILE),
+    "research": ("library_rag", WEB_EVIDENCE_FILE),
+    "merge": ("research", EVIDENCE_FILE),
     "writer": ("merge", draft_file(1)),
     "evaluate": ("writer", EVALUATIONS_FILE),
 }
@@ -100,10 +103,11 @@ def build_graph(
     library: Library | None = None,
     embed: Embed | None = None,
     approve: bool = False,
+    toolbox: Toolbox | None = None,
 ) -> CompiledStateGraph:
     """`approve=True` accepts a generated rubric without pausing (`sa run --yes`).
-    `library` is only needed for briefs that search it; `embed`, when there is evidence
-    to deduplicate."""
+    `library` is only needed for briefs that search it, `toolbox` for briefs with
+    `web: true`, and `embed` when there is evidence to deduplicate."""
 
     runs_dir = settings.runs_dir
 
@@ -148,8 +152,26 @@ def build_graph(
         save(state, LIBRARY_EVIDENCE_FILE, _dump(evidence))
         return {"library_evidence": evidence, "library_report": report}
 
+    def research(state: State) -> State:
+        brief = state["brief"]
+        if not brief.web:
+            return {"web_evidence": [], "research_report": ResearchReport()}
+        if toolbox is None:
+            raise RuntimeError("this brief searches the web, but no research tools were given")
+        evidence, report = gather_web_evidence(
+            brief,
+            state["plan"],
+            llm,
+            toolbox,
+            settings.research_steps_per_question,
+            settings.research_max_steps,
+        )
+        save(state, WEB_EVIDENCE_FILE, _dump(evidence))
+        return {"web_evidence": evidence, "research_report": report}
+
     def merge(state: State) -> State:
-        evidence = state["library_evidence"]
+        # Runs saved before the research stage existed have no web evidence.
+        evidence = state["library_evidence"] + state.get("web_evidence", [])
         if evidence and embed is None:
             raise RuntimeError("there is evidence to merge, but no embedding function")
         merged, report = merge_evidence(
@@ -213,6 +235,7 @@ def build_graph(
     graph.add_node("approve_rubric", approve_rubric)
     graph.add_node("plan", plan)
     graph.add_node("library_rag", library_rag)
+    graph.add_node("research", research)
     graph.add_node("merge", merge)
     graph.add_node("writer", writer)
     graph.add_node("evaluate", evaluate_draft)
@@ -222,7 +245,8 @@ def build_graph(
     graph.add_edge("rubric", "approve_rubric")
     graph.add_edge("approve_rubric", "plan")
     graph.add_edge("plan", "library_rag")
-    graph.add_edge("library_rag", "merge")
+    graph.add_edge("library_rag", "research")
+    graph.add_edge("research", "merge")
     graph.add_edge("merge", "writer")
     graph.add_edge("writer", "evaluate")
     graph.add_conditional_edges(

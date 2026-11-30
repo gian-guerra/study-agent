@@ -66,3 +66,22 @@ def test_evaluation_total_needs_a_score_for_every_criterion():
     evaluation = Evaluation(scores=[{"criterion": "concepts", "score": 8, "justification": "j"}])
     with pytest.raises(ValueError, match="examples"):
         evaluation.total(criteria())
+
+
+def test_references_say_who_when_what_and_where():
+    from study_agent.state import Source
+
+    paper = Source(
+        kind="paper",
+        title="Creatine and memory.",
+        authors=["Ana Silva", "Bo Chen", "Cy Diaz"],
+        year=2024,
+        url="https://doi.org/10.1/abc",
+    )
+    assert paper.reference() == (
+        "Ana Silva, Bo Chen et al. (2024). Creatine and memory. https://doi.org/10.1/abc"
+    )
+    site = Source(kind="web", title="Creatine | NIH", url="https://nih.gov/c")
+    assert site.reference() == "Creatine | NIH. https://nih.gov/c"
+    book = Source(kind="library", title="osc.pdf", page=7)
+    assert book.reference() == "osc.pdf, p. 7"

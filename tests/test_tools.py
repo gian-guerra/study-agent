@@ -250,6 +250,7 @@ def test_paper_search_marks_the_evidence_level_and_finds_free_full_text():
     # No DOI, no free text: Europe PMC's own page, which shows the abstract.
     assert preprint.source.url == preprint.read_url == "https://europepmc.org/article/PPR/456"
     assert preprint.evidence_level is None and preprint.source.year is None
+    assert meta.full_text and not preprint.full_text
 
 
 def test_arxiv_queries_drop_stopwords():

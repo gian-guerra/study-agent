@@ -34,6 +34,24 @@ def _evidence(state: State) -> list[str]:
             )
         if library.empty_questions:
             lines.append(f"- {len(library.empty_questions)} questions found nothing useful.")
+    research = state.get("research_report")
+    if research and research.questions:
+        lines.append(
+            f"- Research: {research.claims} claims for {research.questions} questions, from "
+            f"{research.searches} searches and {research.reads} reads "
+            f"({research.abstract_only} abstract only)."
+        )
+        if research.unverified_quotes:
+            lines.append(
+                f"- {research.unverified_quotes} research quotes didn't match what was read: "
+                "kept as low-confidence claims without a quote."
+            )
+        if research.tool_errors:
+            lines.append(f"- {research.tool_errors} tool calls failed (the agent tried again).")
+        if research.out_of_budget:
+            lines.append(f"- {len(research.out_of_budget)} questions ran out of budget.")
+        if research.empty_questions:
+            lines.append(f"- {len(research.empty_questions)} questions found no citable evidence.")
     lines.append(f"- Merged: {merge.after} claims ({merge.before - merge.after} duplicates).")
     if merge.one_sided:
         lines.append(f"- One-sided (one source gives most claims): {', '.join(merge.one_sided)}.")

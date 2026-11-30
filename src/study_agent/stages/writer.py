@@ -154,5 +154,6 @@ def render_report(brief: Brief, draft: Draft, evidence: list[Evidence]) -> str:
         parts.append("## References\n")
         for e in cited:
             quote = f' "{e.quote}"' if e.quote else " (quote not verified)"
-            parts.append(f"[{e.id}] {e.source.citation()}.{quote}")
+            level = f" [{e.evidence_level}]" if e.evidence_level else ""
+            parts.append(f"[{e.id}] {e.source.reference()}.{level}{quote}")
     return "\n".join(parts) + "\n"

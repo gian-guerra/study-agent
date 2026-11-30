@@ -15,6 +15,7 @@ from study_agent.graph import (
     LIBRARY_EVIDENCE_FILE,
     PLAN_FILE,
     REPORT_FILE,
+    WEB_EVIDENCE_FILE,
     RunError,
     build_graph,
     checkpointer,
@@ -29,8 +30,9 @@ from study_agent.rubric import RubricError
 from study_agent.state import Plan
 
 EXAMPLES = Path(__file__).parent.parent / "briefs" / "examples"
-OS = load_brief(EXAMPLES / "operating-systems.md")
-CREATINE = load_brief(EXAMPLES / "creatine.md")
+# Web research off: these tests are about the other stages (research has its own tests).
+OS = load_brief(EXAMPLES / "operating-systems.md").model_copy(update={"web": False})
+CREATINE = load_brief(EXAMPLES / "creatine.md").model_copy(update={"web": False})
 
 GENERATED = {
     "criteria": [
@@ -77,11 +79,17 @@ def distinct_claims(texts):
 
 
 @contextmanager
-def session(runs: Path, llm: FakeLLM, approve: bool = False, library=None):
+def session(runs: Path, llm: FakeLLM, approve: bool = False, library=None, toolbox=None):
     with checkpointer(runs) as checkpoints:
         settings = Settings(_env_file=None, runs_dir=runs, outputs_dir=runs / "outputs")
         yield build_graph(
-            llm, settings, checkpoints, library or FakeLibrary(), distinct_claims, approve=approve
+            llm,
+            settings,
+            checkpoints,
+            library or FakeLibrary(),
+            distinct_claims,
+            approve=approve,
+            toolbox=toolbox,
         )
 
 
@@ -390,3 +398,66 @@ def test_the_evaluator_loop_revises_then_stops(tmp_path: Path):
     assert (tmp_path / "r1" / draft_file(2)).exists()
     report = (tmp_path / "outputs" / OS.slug / REPORT_FILE).read_text()
     assert "It raises phosphocreatine [1]." in report  # the revised text is the final one
+
+
+def test_web_evidence_is_researched_saved_and_cited(tmp_path: Path):
+    from study_agent.stages.research import Toolbox
+    from study_agent.state import Source
+    from study_agent.tools import Hit, Page
+
+    paper = Hit(
+        source=Source(
+            kind="paper",
+            title="Creatine trial",
+            authors=["Ana Silva"],
+            year=2024,
+            url="https://doi.org/1",
+        ),
+        snippet="Creatine improved strength by 8% in 12 weeks.",
+        read_url="https://doi.org/1",
+        full_text=False,
+        evidence_level="rct",
+    )
+    toolbox = Toolbox(
+        search={"paper_search": lambda q: [paper]},
+        wikipedia=lambda q: Page(source=paper.source, text=""),
+        fetch=lambda url: Page(source=paper.source, text=""),
+    )
+    brief = CREATINE.model_copy(update={"web": True})
+    ids = ["mechanism", "evidence-on-strength", "dosing-and-safety"]
+    llm = FakeLLM(
+        {
+            "planner": [GENERATED, plan_for(*ids)],
+            "researcher": [
+                {"action": "paper_search", "query": "creatine strength"},
+                {"action": "read", "hit": 1},
+                {"action": "done"},
+            ],
+            "cheap": [
+                {
+                    "claims": [
+                        {"passage": 1, "claim": "Strength +8%", "quote": "improved strength by 8%"}
+                    ]
+                }
+            ],
+            "writer": [{"text": "Creatine raised strength by 8% [1]."}],
+            "evaluator": [
+                {"scores": [{"criterion": i, "score": 9, "justification": "j"} for i in ids]},
+                {"citations": [{"sentence": "s", "cited": [1], "verdict": "supported"}]},
+            ],
+        }
+    )
+    with session(tmp_path, llm, approve=True, toolbox=toolbox) as graph:
+        result = start_run(graph, brief, "r1")
+    (item,) = result.state["web_evidence"]
+    assert (item.source.title, item.evidence_level, item.confidence) == (
+        "Creatine trial",
+        "rct",
+        "high",
+    )
+    assert result.state["research_report"].reads == 1
+    assert (tmp_path / "r1" / WEB_EVIDENCE_FILE).exists()
+    assert result.state["evidence"][0].source.title == "Creatine trial"
+    assert result.state["merge_report"].gaps == []
+    report = (tmp_path / "outputs" / brief.slug / REPORT_FILE).read_text()
+    assert '[1] Ana Silva (2024). Creatine trial. https://doi.org/1. [rct] "improved' in report

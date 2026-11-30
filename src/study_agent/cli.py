@@ -25,8 +25,10 @@ from study_agent.llm import LiteLLMClient, LLMError, Usage, missing_keys
 from study_agent.rubric import RubricError, render_rubric
 from study_agent.stages.library_rag import LibraryError, open_library
 from study_agent.stages.planner import PlannerError, make_plan, rubric_for
+from study_agent.stages.research import Toolbox
 from study_agent.state import Criterion, Plan
 from study_agent.summary import render_summary
+from study_agent.tools import http_client
 
 app = typer.Typer(
     help="A study and research agent: a cited report and a cheatsheet from a brief.",
@@ -106,11 +108,19 @@ def _run(step, approve: bool = False, origin: str = "") -> None:
     with (
         checkpointer(settings.runs_dir) as checkpoints,
         open_library(get_library_settings()) as library,
+        http_client() as client,
     ):
         # The library's own embedding model, loaded only if there is evidence to merge.
         embedder = Embedder(get_library_settings().embedding_model)
+        toolbox = Toolbox.live(client, web=bool(os.environ.get("TAVILY_API_KEY", "").strip()))
         graph = build_graph(
-            llm, settings, checkpoints, library, embedder.embed_documents, approve=approve
+            llm,
+            settings,
+            checkpoints,
+            library,
+            embedder.embed_documents,
+            approve=approve,
+            toolbox=toolbox,
         )
         try:
             result = step(graph)

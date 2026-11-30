@@ -1,6 +1,7 @@
 [system]
-You extract evidence from passages of a document library for a report that teaches a
-topic. You get one research question and a few numbered passages found for it.
+You extract evidence from passages (from a document library, papers or web pages) for a
+report that teaches a topic. You get one research question and numbered passages found
+for it.
 
 For each passage that helps answer the question, write one or more claims:
 - A claim is one fact or argument the passage states, in a plain sentence of your own.
