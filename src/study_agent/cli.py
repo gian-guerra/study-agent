@@ -83,18 +83,10 @@ def _run(step, approve: bool = False) -> None:
         checkpointer(settings.runs_dir) as checkpoints,
         open_library(get_library_settings()) as library,
     ):
-        library_settings = get_library_settings()
         # The library's own embedding model, loaded only if there is evidence to merge.
-        embedder = Embedder(library_settings.embedding_model)
+        embedder = Embedder(get_library_settings().embedding_model)
         graph = build_graph(
-            llm,
-            settings.runs_dir,
-            checkpoints,
-            library,
-            embedder.embed_documents,
-            approve=approve,
-            dedupe_threshold=settings.dedupe_threshold,
-            outputs_dir=settings.outputs_dir,
+            llm, settings, checkpoints, library, embedder.embed_documents, approve=approve
         )
         try:
             result = step(graph)
@@ -113,6 +105,7 @@ def _run(step, approve: bool = False) -> None:
         _print_plan(state["plan"])
         _print_evidence(state)
         _print_draft(state)
+        _print_evaluations(state)
         typer.secho(f"\nRun {result.run_id} finished.", bold=True)
         typer.echo(f"  Report: {settings.outputs_dir / state['brief'].slug / 'report.md'}")
         typer.echo(f"  Run files: {settings.runs_dir / result.run_id}")
@@ -162,6 +155,22 @@ def _print_draft(state: State) -> None:
         if s.invalid_citations:
             line += f"  ⚠ removed citations to evidence it wasn't given: {s.invalid_citations}"
         typer.secho(line, fg="yellow" if s.invalid_citations else None)
+
+
+def _print_evaluations(state: State) -> None:
+    evaluations = state.get("evaluations")
+    if not evaluations:
+        return
+    typer.secho("\nevaluation", bold=True)
+    for n, e in enumerate(evaluations, 1):
+        typer.echo(
+            f"  round {n}: {e.total(state['rubric']):g}/100, "
+            f"{e.citations_checked} citations checked, {e.unsupported} unsupported, "
+            f"{e.uncited_claims} uncited claims, {len(e.fixes)} fixes"
+        )
+    typer.secho(f"  {state['stop_reason']}", dim=True)
+    for s in evaluations[-1].scores:
+        typer.echo(f"    {s.criterion}: {s.score:g}/10")
 
 
 def _print_rubric(rubric: list[Criterion], topic: str, label: str) -> None:

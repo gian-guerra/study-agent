@@ -101,6 +101,13 @@ class Settings(BaseSettings):
     # related but different points.
     dedupe_threshold: float = 0.90
 
+    # Evaluator loop: stop when the report scores at least `target_score` (out of 100) with
+    # no citation problems, after `max_rounds` evaluations, or when a revision improves the
+    # score by less than `min_gain` without reducing citation problems.
+    target_score: float = 80
+    max_rounds: int = 3
+    min_gain: float = 2
+
     # Where runs (state snapshots per stage) and finished outputs are written.
     runs_dir: Path = Path("runs")
     outputs_dir: Path = Path("outputs")

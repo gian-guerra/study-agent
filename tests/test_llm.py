@@ -70,7 +70,7 @@ def test_uses_the_roles_model_config(anthropic_key):
     assert call["api_base"] == "https://proxy.example"
     assert call["top_p"] == 0.9
     assert call["response_format"] is Capital
-    assert "think" not in call  # only for local models
+    assert "think" not in call and "num_ctx" not in call  # only for local models
 
 
 def test_local_models_dont_think_unless_params_say_so():
@@ -81,6 +81,7 @@ def test_local_models_dont_think_unless_params_say_so():
     llm.complete("writer", ASK, Capital)
     assert completion.calls[0]["think"] is False
     assert completion.calls[1]["think"] is True
+    assert completion.calls[0]["num_ctx"] == 16384  # never Ollama's silent 4K default
 
 
 def test_schema_goes_in_the_prompt_only_when_the_model_cant_enforce_it(anthropic_key):

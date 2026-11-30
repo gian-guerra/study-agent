@@ -6,9 +6,7 @@ needs: the run stops after writing a generated rubric, I edit `runs/<run-id>/rub
 and `sa resume <run-id>` plans from my version.
 
     brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag -> merge
-          -> writer -> END
-
-The evaluator loop is added here next (PER-33).
+          -> writer -> evaluate -> (revise -> evaluate)* -> finalize -> END
 """
 
 import sqlite3
@@ -26,8 +24,10 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 
 from study_agent import state as state_module
+from study_agent.config import Settings
 from study_agent.llm import LLM
 from study_agent.rubric import load_rubric, render_rubric
+from study_agent.stages.evaluator import evaluate, next_step, revise
 from study_agent.stages.library_rag import Library, gather_library_evidence, library_sources
 from study_agent.stages.merge import Embed, merge_evidence
 from study_agent.stages.planner import make_plan, rubric_for
@@ -38,8 +38,12 @@ RUBRIC_FILE = "rubric.md"
 PLAN_FILE = "plan.json"
 LIBRARY_EVIDENCE_FILE = "library-evidence.json"
 EVIDENCE_FILE = "evidence.json"  # merged and numbered: what the writer cites
-DRAFT_FILE = "draft.md"
+EVALUATIONS_FILE = "evaluations.json"
 REPORT_FILE = "report.md"  # in outputs/<topic>/
+
+
+def draft_file(round_: int) -> str:
+    return f"draft-{round_}.md"  # one per round, to see what each revision changed
 
 
 # --- Checkpoints -----------------------------------------------------------------------------
@@ -72,17 +76,17 @@ def checkpointer(runs_dir: Path) -> Iterator[SqliteSaver]:
 
 def build_graph(
     llm: LLM,
-    runs_dir: Path,
+    settings: Settings,
     checkpoints: SqliteSaver,
     library: Library | None = None,
     embed: Embed | None = None,
     approve: bool = False,
-    dedupe_threshold: float = 0.90,
-    outputs_dir: Path | None = None,
 ) -> CompiledStateGraph:
     """`approve=True` accepts a generated rubric without pausing (`sa run --yes`).
     `library` is only needed for briefs that search it; `embed`, when there is evidence
     to deduplicate."""
+
+    runs_dir = settings.runs_dir
 
     def save(state: State, name: str, content: str) -> None:
         path = runs_dir / state["run_id"] / name
@@ -130,7 +134,7 @@ def build_graph(
         if evidence and embed is None:
             raise RuntimeError("there is evidence to merge, but no embedding function")
         merged, report = merge_evidence(
-            evidence, state["plan"], embed or (lambda texts: []), dedupe_threshold
+            evidence, state["plan"], embed or (lambda texts: []), settings.dedupe_threshold
         )
         save(state, EVIDENCE_FILE, _dump(merged))
         return {"evidence": merged, "merge_report": report}
@@ -138,13 +142,52 @@ def build_graph(
     def writer(state: State) -> State:
         brief, evidence = state["brief"], state["evidence"]
         draft = write_draft(brief, state["plan"], state["rubric"], evidence, llm)
-        report = render_report(brief, draft, evidence)
-        save(state, DRAFT_FILE, report)
-        if outputs_dir is not None:
-            path = outputs_dir / brief.slug / REPORT_FILE
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(report)
+        save(state, draft_file(1), render_report(brief, draft, evidence))
+        return {"draft": draft, "evaluations": []}
+
+    def evaluate_draft(state: State) -> State:
+        if all(s.gap for s in state["draft"].sections):
+            return {"stop_reason": "nothing to evaluate: every section is a gap"}
+        evaluation = evaluate(
+            state["brief"], state["rubric"], state["draft"], state["evidence"], llm
+        )
+        evaluations = [*state["evaluations"], evaluation]
+        save(
+            state,
+            EVALUATIONS_FILE,
+            "[\n" + ",\n".join(e.model_dump_json() for e in evaluations) + "\n]\n",
+        )
+        step, reason = next_step(
+            evaluations,
+            state["rubric"],
+            settings.target_score,
+            settings.max_rounds,
+            settings.min_gain,
+        )
+        return {"evaluations": evaluations, "stop_reason": "" if step == "revise" else reason}
+
+    def revise_draft(state: State) -> State:
+        brief, evidence = state["brief"], state["evidence"]
+        draft = revise(
+            brief,
+            state["plan"],
+            state["rubric"],
+            state["draft"],
+            evidence,
+            state["evaluations"][-1],
+            llm,
+        )
+        save(
+            state, draft_file(len(state["evaluations"]) + 1), render_report(brief, draft, evidence)
+        )
         return {"draft": draft}
+
+    def finalize(state: State) -> State:
+        brief = state["brief"]
+        path = settings.outputs_dir / brief.slug / REPORT_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_report(brief, state["draft"], state["evidence"]))
+        return {}
 
     graph = StateGraph(State)
     graph.add_node("rubric", rubric)
@@ -153,13 +196,23 @@ def build_graph(
     graph.add_node("library_rag", library_rag)
     graph.add_node("merge", merge)
     graph.add_node("writer", writer)
+    graph.add_node("evaluate", evaluate_draft)
+    graph.add_node("revise", revise_draft)
+    graph.add_node("finalize", finalize)
     graph.add_edge(START, "rubric")
     graph.add_edge("rubric", "approve_rubric")
     graph.add_edge("approve_rubric", "plan")
     graph.add_edge("plan", "library_rag")
     graph.add_edge("library_rag", "merge")
     graph.add_edge("merge", "writer")
-    graph.add_edge("writer", END)
+    graph.add_edge("writer", "evaluate")
+    graph.add_conditional_edges(
+        "evaluate",
+        lambda state: "finalize" if state["stop_reason"] else "revise",
+        ["revise", "finalize"],
+    )
+    graph.add_edge("revise", "evaluate")
+    graph.add_edge("finalize", END)
     return graph.compile(checkpointer=checkpoints)
 
 

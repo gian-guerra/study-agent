@@ -26,6 +26,8 @@ litellm.suppress_debug_info = True
 
 T = TypeVar("T", bound=BaseModel)
 
+LOCAL_CONTEXT = 16384  # tokens; a model's `params.num_ctx` overrides it
+
 
 class Message(TypedDict):
     role: Literal["system", "user", "assistant"]
@@ -177,6 +179,9 @@ class LiteLLMClient:
             kwargs["api_base"] = config.api_base
         if config.model.startswith("ollama"):
             kwargs["think"] = False  # local thinking models are ~10x slower; params can enable it
+            # Ollama's default context window can be as small as 4K tokens, and it cuts longer
+            # prompts silently. The evaluator's prompt (a whole report) already reaches ~3.7K.
+            kwargs["num_ctx"] = LOCAL_CONTEXT
         kwargs |= config.params
 
         start = time.monotonic()
