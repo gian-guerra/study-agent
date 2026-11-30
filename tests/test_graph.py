@@ -9,14 +9,16 @@ from pathlib import Path
 import pytest
 
 from study_agent.brief import load_brief
+from study_agent.config import Settings
 from study_agent.graph import (
-    DRAFT_FILE,
     EVIDENCE_FILE,
     LIBRARY_EVIDENCE_FILE,
     PLAN_FILE,
+    REPORT_FILE,
     RunError,
     build_graph,
     checkpointer,
+    draft_file,
     new_run_id,
     resume_run,
     start_run,
@@ -76,8 +78,9 @@ def distinct_claims(texts):
 @contextmanager
 def session(runs: Path, llm: FakeLLM, approve: bool = False, library=None):
     with checkpointer(runs) as checkpoints:
+        settings = Settings(_env_file=None, runs_dir=runs, outputs_dir=runs / "outputs")
         yield build_graph(
-            llm, runs, checkpoints, library or FakeLibrary(), distinct_claims, approve=approve
+            llm, settings, checkpoints, library or FakeLibrary(), distinct_claims, approve=approve
         )
 
 
@@ -202,6 +205,10 @@ def test_library_evidence_is_gathered_after_planning_and_saved(tmp_path: Path):
             "planner": [plan_for(*ids)],
             "cheap": [extraction],
             "writer": [{"text": "The dispatcher hands the CPU to the chosen process [1]."}],
+            "evaluator": [
+                {"scores": [{"criterion": i, "score": 9, "justification": "j"} for i in ids]},
+                {"citations": [{"sentence": "s", "cited": [1], "verdict": "supported"}]},
+            ],
         }
     )
     with session(tmp_path, llm, library=library) as graph:
@@ -216,8 +223,11 @@ def test_library_evidence_is_gathered_after_planning_and_saved(tmp_path: Path):
     assert (tmp_path / "r1" / EVIDENCE_FILE).exists()
     (section,) = result.state["draft"].sections
     assert section.cited == [1]
-    report = (tmp_path / "r1" / DRAFT_FILE).read_text()
-    assert "[1] osc.pdf, p. 7." in report
+    assert "[1] osc.pdf, p. 7." in (tmp_path / "r1" / draft_file(1)).read_text()
+    (evaluation,) = result.state["evaluations"]  # 90/100, no citation problems: done
+    assert evaluation.total(OS.rubric) == 90
+    assert "reached the target" in result.state["stop_reason"]
+    assert (tmp_path / "outputs" / OS.slug / REPORT_FILE).exists()
 
 
 def test_a_brief_without_library_never_touches_it(tmp_path: Path):
@@ -230,3 +240,62 @@ def test_a_brief_without_library_never_touches_it(tmp_path: Path):
     assert library.questions == []
     assert result.state["library_evidence"] == []
     assert result.state["merge_report"].gaps == ["all"]  # no evidence yet: web comes later
+
+
+def test_the_evaluator_loop_revises_then_stops(tmp_path: Path):
+    from not_trust_me_bro.retrieval import RetrievedChunk
+
+    chunk = RetrievedChunk(
+        text="Creatine raises phosphocreatine.",
+        source="c.pdf",
+        page_start=2,
+        page_end=2,
+        section="",
+        chunk_index=1,
+        score=1.0,
+    )
+    extraction = {
+        "claims": [
+            {"passage": 1, "claim": "Raises PCr", "quote": "Creatine raises phosphocreatine."}
+        ]
+    }
+    ids = [c.id for c in OS.rubric]
+
+    def scores(n):
+        return {
+            "scores": [{"criterion": i, "score": n, "justification": "j"} for i in ids],
+            "fixes": [{"section": "all", "fix": "Explain the mechanism"}],
+        }
+
+    llm = FakeLLM(
+        {
+            "planner": [plan_for(*ids)],
+            "cheap": [extraction],
+            "writer": [{"text": "It works [1]."}, {"text": "It raises phosphocreatine [1]."}],
+            "evaluator": [
+                scores(5),
+                {
+                    "citations": [
+                        {
+                            "sentence": "It works",
+                            "cited": [1],
+                            "verdict": "unsupported",
+                            "explanation": "vague",
+                        }
+                    ]
+                },
+                scores(9),
+                {"citations": [{"sentence": "s", "cited": [1], "verdict": "supported"}]},
+            ],
+        }
+    )
+    library = FakeLibrary({"What is creatine?": [chunk]})
+    with session(tmp_path, llm, library=library) as graph:
+        result = start_run(graph, OS, "r1")
+    first, second = result.state["evaluations"]
+    assert (first.total(OS.rubric), first.unsupported) == (50, 1)
+    assert second.total(OS.rubric) == 90
+    assert "reached the target" in result.state["stop_reason"]
+    assert (tmp_path / "r1" / draft_file(2)).exists()
+    report = (tmp_path / "outputs" / OS.slug / REPORT_FILE).read_text()
+    assert "It raises phosphocreatine [1]." in report  # the revised text is the final one

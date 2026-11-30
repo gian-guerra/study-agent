@@ -168,11 +168,26 @@ class CriterionScore(Model):
     criterion: str  # Criterion.id
     score: float = Field(ge=0, le=10)
     justification: str  # quotes the part of the draft that earns the score
-    fixes: list[str] = []  # concrete changes, e.g. "Section 3 states X; use evidence 12"
+
+
+class Fix(Model):
+    section: str  # the outline section to change
+    fix: str  # a concrete change, e.g. "States X without evidence; use evidence 12"
+    kind: Literal["rubric", "citation"] = "rubric"
 
 
 class Evaluation(Model):
+    """One round of evaluation: rubric scores, plus the citation check."""
+
     scores: list[CriterionScore] = Field(min_length=1)
+    fixes: list[Fix] = []
+    citations_checked: int = 0
+    unsupported: int = 0  # cited evidence doesn't support the sentence, or contradicts it
+    uncited_claims: int = 0  # factual sentences with no citation
+
+    @property
+    def citation_problems(self) -> int:
+        return self.unsupported + self.uncited_claims
 
     def total(self, rubric: list[Criterion]) -> float:
         """Weighted score out of 100."""
@@ -232,3 +247,4 @@ class State(TypedDict, total=False):
     merge_report: MergeReport  # includes the gaps: sections with no evidence
     draft: Draft
     evaluations: list[Evaluation]  # one per revision round; the last is the current one
+    stop_reason: str  # why the evaluator loop stopped
