@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[oc]
+build/
+dist/
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+
+# Secrets
+.env
+
+# Personal content: my briefs, generated outputs, run snapshots, writing samples
+briefs/*
+!briefs/examples/
+outputs/
+runs/
+style/
+
+# OS
+.DS_Store

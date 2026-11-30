@@ -1,0 +1,24 @@
+[project]
+name = "study-agent"
+version = "0.1.0"
+description = "A study and research agent: give it a topic and a goal, get a cited report and an easy-to-absorb cheatsheet."
+readme = "README.md"
+authors = [
+    { name = "gian-guerra", email = "gian.guerra.engineer@gmail.com" }
+]
+license = "MIT"
+requires-python = ">=3.13"
+dependencies = []
+
+[project.scripts]
+sa = "study_agent:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
