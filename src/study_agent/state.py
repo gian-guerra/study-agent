@@ -72,7 +72,7 @@ class Plan(Model):
 
 # --- Evidence --------------------------------------------------------------------------------
 
-SourceKind = Literal["library", "arxiv", "wikipedia", "web"]
+SourceKind = Literal["library", "paper", "arxiv", "wikipedia", "web"]  # paper: peer-reviewed
 
 # How strong a source is, for empirical topics (health, nutrition). Strongest first.
 EvidenceLevel = Literal[
