@@ -230,7 +230,11 @@ response fails loudly instead of passing garbage to the next stage.
 - Uses a different prompt and, ideally, a different model from the writer, which reduces
   self-agreement bias.
 
-### 6. Style pass (optional)
+### 6. Style pass (optional, on hold)
+
+> **On hold (30 Nov 2026).** The focus is the report itself, with all the evidence. Stages 6
+> and 7 stay designed here but aren't built until this is picked up again.
+
 - **One-time setup:** from 3–5 samples of my own writing, extract a style guide covering
   sentence length, typical connectors, tone and vocabulary. Store it in `style/`.
 - **Each run:** rewrite the text using the guide plus 2 samples as few-shot examples, and
@@ -347,7 +351,7 @@ the one that tests the rubric design.
    creatine, now work too.
 3. **Study branch:** cheatsheet, cheatsheet check and Anki export, running in parallel
    with the report branch. `sa cheatsheet` runs it on its own.
-4. **Style pass + preservation check** (optional).
+4. **Style pass + preservation check** (optional). *On hold: not built for now.*
 5. **Evaluation set:** 3–5 topics I already know well, so I can judge accuracy myself.
    Track rubric score, citation validity (does each cited passage really say that?),
    cheatsheet self-test quality and cost per run.
