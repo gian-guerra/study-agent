@@ -9,13 +9,16 @@ authors = [
 license = "MIT"
 requires-python = ">=3.13"
 dependencies = [
+    "httpx>=0.28.1",
     "langgraph>=1.2.24",
     "langgraph-checkpoint-sqlite>=3.1.3",
     "litellm>=1.111.1",
     "not-trust-me-bro",
     "pydantic>=2.14.4",
     "pydantic-settings>=2.16.3",
+    "pymupdf>=2.2",
     "python-frontmatter>=1.3.0",
+    "trafilatura>=2.4.0",
     "typer>=0.29.3",
 ]
 
@@ -45,8 +48,11 @@ dev = [
 
 [tool.pytest.ini_options]
 # Tests that call real models are slow or cost money: run them with `pytest -m llm`.
-addopts = "-m 'not llm'"
-markers = ["llm: calls a real model (local Ollama or a cloud provider)"]
+addopts = "-m 'not llm and not net'"
+markers = [
+    "llm: calls a real model (local Ollama or a cloud provider)",
+    "net: calls a real web API (arXiv, Wikipedia, Tavily, any page)",
+]
 filterwarnings = [
     # PyMuPDF SWIG bindings on Python 3.13, via not-trust-me-bro; harmless
     "ignore:builtin type .* has no __module__:DeprecationWarning",

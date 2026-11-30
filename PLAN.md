@@ -88,7 +88,7 @@ flowchart LR
     approval --> libraryRag["2a. Library RAG"]
     approval --> researchAgent[["2b. Research agent"]]
     libraryRag <--> library[("not_trust_me_bro")]
-    researchAgent <--> webTools{{"arxiv, Wikipedia, web"}}
+    researchAgent <--> webTools{{"papers, arXiv, Wikipedia, web"}}
     libraryRag --> merge["3. Evidence merge"]
     researchAgent --> merge
 
@@ -120,7 +120,7 @@ Brief (topic, goal, optional rubric)
         │
    ┌────┴─────┐                 (parallel)
 [2a] Library RAG         [2b] Research agent (tool loop)
-     not_trust_me_bro         arxiv · Wikipedia · web search
+     not_trust_me_bro         papers · arXiv · Wikipedia · web
    └────┬─────┘
         │  evidence notes + sources
    [3] Evidence merge ── dedupe, flag conflicts, map to outline, mark gaps
@@ -191,7 +191,10 @@ response fails loudly instead of passing garbage to the next stage.
 - Skipped when `library: []`.
 
 ### 2b. Research agent (the only agentic step)
-- **Tools:** `arxiv_search`, `wikipedia_lookup`, `web_search`, `fetch_page`.
+- **Tools:** `paper_search` (Europe PMC: medicine, nutrition, psychology), `arxiv_search`
+  (physics, CS, maths), `wikipedia_lookup`, `web_search` (Tavily), `fetch_page` (HTML, PDF
+  with page markers, open-access papers as JATS XML). arXiv alone can't serve health
+  briefs: it has nothing on creatine.
 - **Loop:** for each research question, search, read and extract `Evidence`, then stop once
   the question is answered or a budget is hit (for example 15 tool calls per question
   and 60 in total).
@@ -318,7 +321,7 @@ study-agent/
 │   │   ├── cheatsheet.py
 │   │   └── cheatsheet_check.py
 │   ├── exports/anki.py
-│   ├── tools/              # arxiv, wikipedia, web search, fetch
+│   ├── tools/              # europepmc, arxiv, wikipedia, web search, fetch
 │   ├── prompts/            # one .md prompt per stage
 │   └── cli.py              # `sa run brief.md`, `sa cheatsheet brief.md`
 ├── briefs/                 # my briefs and rubrics

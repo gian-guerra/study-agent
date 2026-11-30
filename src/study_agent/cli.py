@@ -1,5 +1,6 @@
 """Command-line interface. Keep it thin: parse arguments, call the library, print."""
 
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -175,6 +176,12 @@ def config() -> None:
     typer.secho("library: not-trust-me-bro (NTMB_)", bold=True)
     for name, value in get_library_settings().model_dump().items():
         typer.echo(f"  {name}: {value}")
+    typer.secho("research tools", bold=True)
+    typer.echo("  arxiv_search, wikipedia_lookup, fetch_page: no key needed")
+    if os.environ.get("TAVILY_API_KEY"):
+        typer.echo("  web_search: Tavily")
+    else:
+        typer.secho("  web_search: ⚠ needs TAVILY_API_KEY (free at tavily.com)", fg="yellow")
 
 
 def _print_usage(usage: Usage) -> None:
