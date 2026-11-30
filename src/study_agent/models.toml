@@ -1,0 +1,52 @@
+# Model profiles: which model each phase of the pipeline uses.
+#
+# Pick a profile with SA_PROFILE (default: local). To use your own profiles, copy this file
+# and point SA_MODELS_FILE at it. To change one role without a new profile, set
+# SA_<ROLE>_MODEL, e.g. SA_WRITER_MODEL=openai/gpt-6-luna.
+#
+# Each profile has a `default` model config, and optional per-role tables that only need the
+# keys they change. Roles:
+#   planner     requirements, rubric, outline, research questions
+#   researcher  the web research agent (tool calling, many rounds)
+#   writer      report and cheatsheet
+#   evaluator   rubric scoring and checks; ideally a different model from the writer
+#   cheap       small frequent jobs: queries, claim extraction
+#
+# Keys: model (LiteLLM "provider/model"), temperature, max_tokens, api_base (a remote Ollama or
+# any OpenAI-compatible server such as vLLM or LM Studio), params (any extra LiteLLM argument).
+# API keys are never stored here: LiteLLM reads them from the environment (OPENAI_API_KEY, ...).
+#
+# These are starting points. Tune them against the evaluation set (PER-37).
+
+# Everything local: free and private, slowest and lowest quality.
+[profiles.local.default]
+model = "ollama_chat/qwen3:14b"
+temperature = 0.2
+
+# Everything in the cloud: best quality, highest cost.
+[profiles.cloud.default]
+model = "anthropic/claude-sonnet-5-5"
+temperature = 0.2
+
+[profiles.cloud.researcher]
+model = "anthropic/claude-haiku-5-5"  # many tool-call rounds: the small model keeps cost down
+
+[profiles.cloud.evaluator]
+model = "anthropic/claude-haiku-5-5"  # a different model from the writer, and cheap per round
+
+[profiles.cloud.cheap]
+model = "anthropic/claude-haiku-5-5"
+
+# Pay only where quality shows: the cloud plans and writes, local models do the bulk work.
+[profiles.hybrid.default]
+model = "ollama_chat/qwen3:14b"
+temperature = 0.2
+
+[profiles.hybrid.planner]
+model = "anthropic/claude-sonnet-5-5"  # a weak rubric and outline weaken everything after them
+
+[profiles.hybrid.writer]
+model = "anthropic/claude-sonnet-5-5"
+
+[profiles.hybrid.evaluator]
+model = "anthropic/claude-haiku-5-5"
