@@ -1,7 +1,7 @@
 from typer.testing import CliRunner
 
 from study_agent.cli import app
-from study_agent.config import ROLES
+from study_agent.config import ROLES, get_settings
 
 runner = CliRunner()
 
@@ -19,3 +19,14 @@ def test_config_shows_the_model_of_every_role_and_the_library_settings():
     for role in ROLES:
         assert f"  {role} " in result.output
     assert "embedding_model" in result.output
+
+
+def test_config_warns_about_missing_provider_keys(monkeypatch):
+    monkeypatch.setenv("SA_PROFILE", "cloud")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    get_settings.cache_clear()
+    try:
+        result = runner.invoke(app, ["config"])
+    finally:
+        get_settings.cache_clear()
+    assert "⚠ needs ANTHROPIC_API_KEY" in result.output

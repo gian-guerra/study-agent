@@ -1,0 +1,193 @@
+"""The data that flows between stages, and the LangGraph state that carries it.
+
+Every model forbids unknown fields, so an LLM response with a misspelled key fails
+validation instead of silently losing data. Models for later iterations (the cheatsheet,
+the run summary) are added with the stage that produces them.
+"""
+
+import re
+from typing import Literal, TypedDict
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+def slugify(text: str) -> str:
+    """ "Operating systems: scheduling" -> "operating-systems-scheduling"."""
+    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+
+
+# --- Rubric ----------------------------------------------------------------------------------
+
+
+class Criterion(Model):
+    """One thing the output is judged on. Outline sections refer to it by `id`."""
+
+    id: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")  # e.g. "evidence-quality"
+    name: str = Field(min_length=1)
+    description: str = ""
+    weight: float = Field(gt=0, le=1)  # fraction of the total; a rubric's weights sum to 1
+    # Optional descriptions of score levels, e.g. {"Excellent": "...", "Poor": "..."}
+    levels: dict[str, str] = {}
+
+
+# --- Plan ------------------------------------------------------------------------------------
+
+
+class Section(Model):
+    """One part of the outline, and what must be researched to write it."""
+
+    id: str = Field(pattern=r"^[a-z0-9]+(-[a-z0-9]+)*$")
+    title: str = Field(min_length=1)
+    purpose: str  # what this section has to establish
+    criteria: list[str] = Field(min_length=1)  # ids of the criteria it serves
+    questions: list[str] = Field(min_length=1)  # research questions
+
+
+class Plan(Model):
+    requirements: list[str]  # explicit constraints: depth, length, format, what to skip
+    sections: list[Section] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _unique_section_ids(self) -> "Plan":
+        ids = [s.id for s in self.sections]
+        duplicates = sorted({i for i in ids if ids.count(i) > 1})
+        if duplicates:
+            raise ValueError(f"duplicate section ids: {duplicates}")
+        return self
+
+    def uncovered(self, rubric: list[Criterion]) -> list[str]:
+        """Ids of the criteria that no section serves."""
+        served = {c for s in self.sections for c in s.criteria}
+        return [c.id for c in rubric if c.id not in served]
+
+    def unknown_criteria(self, rubric: list[Criterion]) -> list[str]:
+        """Criterion ids that sections refer to but the rubric doesn't define."""
+        known = {c.id for c in rubric}
+        return sorted({c for s in self.sections for c in s.criteria} - known)
+
+
+# --- Evidence --------------------------------------------------------------------------------
+
+SourceKind = Literal["library", "arxiv", "wikipedia", "web"]
+
+# How strong a source is, for empirical topics (health, nutrition). Strongest first.
+EvidenceLevel = Literal[
+    "systematic-review",
+    "meta-analysis",
+    "rct",
+    "observational",
+    "primary-research",
+    "textbook",
+    "expert-opinion",
+    "other",
+]
+
+
+class Source(Model):
+    kind: SourceKind
+    title: str = Field(min_length=1)
+    authors: list[str] = []
+    year: int | None = None
+    url: str | None = None  # required for everything outside the library
+    page: int | None = None  # library documents only
+
+    @model_validator(mode="after")
+    def _locatable(self) -> "Source":
+        if self.kind != "library" and not self.url:
+            raise ValueError(f"a {self.kind} source needs a url")
+        return self
+
+    def citation(self) -> str:
+        """Short form for inline citations: "Silberschatz 2018, p. 12" or the title."""
+        who = self.authors[0].split()[-1] if self.authors else self.title
+        parts = [f"{who} {self.year}" if self.year else who]
+        if self.page is not None:
+            parts.append(f"p. {self.page}")
+        return ", ".join(parts)
+
+
+class Evidence(Model):
+    """One claim with the source that supports it. The only thing writers may cite."""
+
+    id: int | None = None  # assigned by the evidence merge, so later stages can refer to it
+    claim: str = Field(min_length=1)  # one fact or argument
+    quote: str | None = None  # the exact supporting passage
+    source: Source
+    evidence_level: EvidenceLevel | None = None
+    sections: list[str] = []  # ids of the outline sections it supports
+    confidence: Literal["high", "medium", "low"] = "medium"
+
+
+# --- Evaluation ------------------------------------------------------------------------------
+
+
+class CriterionScore(Model):
+    criterion: str  # Criterion.id
+    score: float = Field(ge=0, le=10)
+    justification: str  # quotes the part of the draft that earns the score
+    fixes: list[str] = []  # concrete changes, e.g. "Section 3 states X; use evidence 12"
+
+
+class Evaluation(Model):
+    scores: list[CriterionScore] = Field(min_length=1)
+
+    def total(self, rubric: list[Criterion]) -> float:
+        """Weighted score out of 100."""
+        weights = {c.id: c.weight for c in rubric}
+        missing = sorted(set(weights) - {s.criterion for s in self.scores})
+        if missing:
+            raise ValueError(f"evaluation has no score for: {missing}")
+        return round(sum(weights.get(s.criterion, 0) * s.score for s in self.scores) * 10, 1)
+
+
+# --- Brief -----------------------------------------------------------------------------------
+
+Output = Literal["report", "cheatsheet"]
+
+
+class Brief(Model):
+    """What I want: the input to a run. Read from a Markdown file by `brief.load_brief`."""
+
+    topic: str = Field(min_length=1)
+    goal: str = Field(min_length=1)  # what I want to understand or be able to do
+    outputs: list[Output] = Field(default=["report"], min_length=1)
+    # not-trust-me-bro sources to search: "all", a list of source names, or [] for none
+    library: Literal["all"] | list[str] = []
+    web: bool = True  # allow the web research agent
+    rubric: list[Criterion] | None = None  # None: the planner writes one
+    notes: str = ""  # free text: angle, depth, what I already know, what to skip
+
+    @model_validator(mode="after")
+    def _unique_outputs(self) -> "Brief":
+        if len(set(self.outputs)) != len(self.outputs):
+            raise ValueError(f"outputs has duplicates: {self.outputs}")
+        return self
+
+    @property
+    def slug(self) -> str:
+        return slugify(self.topic)
+
+
+# --- Graph state -----------------------------------------------------------------------------
+
+
+class State(TypedDict, total=False):
+    """What LangGraph passes between stages. Each stage fills in its own keys.
+
+    Keys for later iterations (web evidence, styled draft, cheatsheet) are added with
+    their stages.
+    """
+
+    brief: Brief
+    rubric: list[Criterion]
+    rubric_generated: bool  # true: pause for approval before research
+    plan: Plan
+    library_evidence: list[Evidence]
+    evidence: list[Evidence]  # merged and numbered
+    gaps: list[str]  # ids of sections with no evidence
+    draft: str
+    evaluations: list[Evaluation]  # one per revision round; the last is the current one
