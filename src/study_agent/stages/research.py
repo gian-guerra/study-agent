@@ -102,7 +102,7 @@ def gather_web_evidence(
     for n, (section, question) in enumerate(questions):
         left = max_steps - run.report.steps
         if left <= 0:
-            run.report.out_of_budget.append(question)
+            run.report.skipped.append(question)
             continue
         # This question's share of what's left, so the last sections still get some.
         budget = min(steps_per_question, max(2, left // (len(questions) - n)), left)

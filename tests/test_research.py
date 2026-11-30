@@ -218,7 +218,14 @@ def test_the_total_budget_is_shared_so_later_sections_get_some():
         max_steps=12,
     )
     assert report.questions == 6 and report.steps == 12
-    assert len(report.out_of_budget) == 6
+    assert len(report.out_of_budget) == 6 and report.skipped == []
+
+    # A budget too small for every question: the last ones are skipped, and say so.
+    llm = FakeLLM({"researcher": [step("paper_search", query="q")] * 4})
+    _, report = gather_web_evidence(
+        BRIEF, plan("a?", "b?", "c?"), llm, Tools(hits=[]).toolbox(), max_steps=4
+    )
+    assert report.questions == 2 and report.skipped == ["c?"]
 
 
 def test_steps_need_their_arguments():

@@ -49,7 +49,15 @@ def _evidence(state: State) -> list[str]:
         if research.tool_errors:
             lines.append(f"- {research.tool_errors} tool calls failed (the agent tried again).")
         if research.out_of_budget:
-            lines.append(f"- {len(research.out_of_budget)} questions ran out of budget.")
+            lines.append(
+                f"- {len(research.out_of_budget)} questions hit their step budget before the "
+                "agent was done."
+            )
+        if research.skipped:
+            lines.append(
+                f"- ⚠ {len(research.skipped)} questions were never researched: the run's budget "
+                "(SA_RESEARCH_MAX_STEPS) was spent."
+            )
         if research.empty_questions:
             lines.append(f"- {len(research.empty_questions)} questions found no citable evidence.")
     lines.append(f"- Merged: {merge.after} claims ({merge.before - merge.after} duplicates).")
@@ -72,7 +80,7 @@ def _sections(state: State) -> list[str]:
     ]
     for s in draft.sections:
         counts = merge.sources.get(s.id, {}) if merge else {}
-        sources = ", ".join(f"{name} {n}" for name, n in list(counts.items())[:2])
+        sources = ", ".join(f"{_short(name)} {n}" for name, n in list(counts.items())[:2])
         if s.gap:
             lines.append(f"| {s.title} | | | | gap: no evidence |")
             continue
@@ -138,3 +146,7 @@ def _usage(usage: Usage) -> list[str]:
     total = f"${usage.cost:.4f}" + (" + unpriced calls" if unpriced else "")
     lines += ["", f"Total: {len(usage.calls)} calls, {seconds:.0f}s of model time, {total}."]
     return lines
+
+
+def _short(title: str, limit: int = 40) -> str:
+    return title if len(title) <= limit else title[: limit - 1].rstrip() + "…"

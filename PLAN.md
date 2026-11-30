@@ -196,8 +196,13 @@ response fails loudly instead of passing garbage to the next stage.
   with page markers, open-access papers as JATS XML). arXiv alone can't serve health
   briefs: it has nothing on creatine.
 - **Loop:** for each research question, search, read and extract `Evidence`, then stop once
-  the question is answered or a budget is hit (for example 15 tool calls per question
-  and 60 in total).
+  the question is answered or a budget is hit (8 tool calls per question and 150 per run
+  by default; each question gets its share of what's left).
+- **How:** every step is a structured decision (`{"action": "read", "hit": 3}`) through the
+  same `complete()` as the other stages, not provider tool calling: it works on any model,
+  local ones included, and tests run on `FakeLLM`. The agent reads numbered search results
+  only, so each claim keeps the index's title, authors and year. Reads reuse the library
+  extraction and quote check; the agent sees a short list of the claims each read gave.
 - **Rules:** Wikipedia is used for orientation only and is never cited as the final
   source. Prefer primary sources. For empirical topics such as health or nutrition,
   prefer systematic reviews and meta-analyses and record `evidence_level`. Every claim
