@@ -49,10 +49,32 @@ Anything else: angle, depth, what I already know, what to skip.
 | Every cheatsheet ends with **self-test questions and an Anki export** | Rereading is a low-utility study method. Retrieval practice and spaced review are what make the material stick. |
 | `not_trust_me_bro` stays a **retrieval library**. All study outputs live **here** | The RAG does one job: grounded, cited answers from my library. Cheatsheets need web evidence too, which only this project has. |
 | **No shared library package** (yet) | A third package only pays off when a second project needs the same code. Until then it adds versioning work for nothing. Extract one if that happens. |
-| One model, several prompts | The stages are roles, not separate systems. A cheaper model can handle query generation and scoring. |
-| LiteLLM for model calls | `not_trust_me_bro` already uses it, so both projects can switch providers the same way. |
+| Models are chosen per **role**, through **profiles** | The stages are roles, not separate systems. Each role (planner, researcher, writer, evaluator, cheap) gets its own model, so cost goes where quality shows. See "Model configuration". |
+| LiteLLM is the provider layer, with no adapters of our own | It already speaks to Ollama, OpenAI, Anthropic, Gemini and OpenAI-compatible servers. `not_trust_me_bro` uses it too. Writing a wrapper per provider would duplicate it. |
 | LangGraph for orchestration | Gives typed shared state, parallel branches, bounded loops and the **interrupt** used for rubric approval. |
 | The style pass is **optional** and shapes voice only | It is useful for notes and essays I keep. Turn it off for cheatsheets and quick research. |
+
+## Model configuration
+
+Three layers, each with one job:
+
+| Layer | Job | Where |
+|---|---|---|
+| **Provider** | Turn `"provider/model"` into the right API call | LiteLLM |
+| **Role → model** | Say which model, temperature, max tokens and `api_base` each phase uses | Profiles in `models.toml`, chosen with `SA_PROFILE` |
+| **Stage interface** | Stages ask for a role and a response type, never a model or a provider | The `LLM` protocol (PER-20) |
+
+- **Built-in profiles:** `local` (default: everything on Ollama, free, no keys), `hybrid`
+  (cloud planner and writer, local bulk work) and `cloud` (best quality).
+- **Profile format:** a `default` table plus per-role tables that only contain the keys
+  they change. Unknown roles or keys are errors, so a typo can't silently fall back to
+  the default.
+- **One-off changes:** `SA_<ROLE>_MODEL` replaces one role's model without writing a
+  profile. It drops that role's `api_base` and `params`, because those belonged to the
+  previous provider.
+- **Own profiles:** copy `models.toml`, edit it, and set `SA_MODELS_FILE`.
+- **Cost:** the LLM client (PER-20) records tokens and cost per role, so the evaluation
+  set (PER-37) can show which role is worth upgrading.
 
 ## Pipeline
 

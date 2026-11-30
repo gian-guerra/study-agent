@@ -1,0 +1,22 @@
+"""The connection to not-trust-me-bro. Needs Weaviate (`docker compose up -d` in the RAG repo);
+skipped if it isn't running."""
+
+import pytest
+from not_trust_me_bro.rag import open_rag
+from weaviate.exceptions import WeaviateStartUpError
+
+from study_agent.config import get_library_settings
+
+
+def test_opens_the_library_and_lists_its_sources():
+    try:
+        session = open_rag(get_library_settings())
+        rag = session.__enter__()
+    except WeaviateStartUpError:
+        pytest.skip("Weaviate is not running (docker compose up -d in the RAG repo)")
+    try:
+        sources = rag.sources()
+    finally:
+        session.__exit__(None, None, None)
+    assert isinstance(sources, dict)
+    assert all(isinstance(n, int) and n > 0 for n in sources.values())
