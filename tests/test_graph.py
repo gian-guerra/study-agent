@@ -10,6 +10,7 @@ import pytest
 
 from study_agent.brief import load_brief
 from study_agent.graph import (
+    LIBRARY_EVIDENCE_FILE,
     PLAN_FILE,
     RunError,
     build_graph,
@@ -50,10 +51,25 @@ def plan_for(*criteria: str) -> dict:
     }
 
 
+class FakeLibrary:
+    """Stands in for not-trust-me-bro. Finds nothing unless given passages."""
+
+    def __init__(self, passages=None):
+        self.passages = passages or {}
+        self.questions = []
+
+    def sources(self):
+        return ["handbook.pdf"]
+
+    def retrieve(self, question, sources):
+        self.questions.append(question)
+        return self.passages.get(question, [])
+
+
 @contextmanager
-def session(runs: Path, llm: FakeLLM, approve: bool = False):
+def session(runs: Path, llm: FakeLLM, approve: bool = False, library=None):
     with checkpointer(runs) as checkpoints:
-        yield build_graph(llm, runs, checkpoints, approve=approve)
+        yield build_graph(llm, runs, checkpoints, library or FakeLibrary(), approve=approve)
 
 
 def test_brief_with_a_rubric_runs_to_the_end_without_pausing(tmp_path: Path):
@@ -147,3 +163,46 @@ def test_run_ids_sort_by_time_and_name_the_topic():
     assert new_run_id(CREATINE, datetime(2026, 11, 30, 9, 5, 7)) == (
         "2026-11-30-090507-creatine-supplementation"
     )
+
+
+def test_library_evidence_is_gathered_after_planning_and_saved(tmp_path: Path):
+    from not_trust_me_bro.retrieval import RetrievedChunk
+
+    chunk = RetrievedChunk(
+        text="The dispatcher gives control of the CPU to the selected process.",
+        source="osc.pdf",
+        page_start=7,
+        page_end=7,
+        section="",
+        chunk_index=1,
+        score=1.0,
+    )
+    library = FakeLibrary({"What is creatine?": [chunk]})
+    extraction = {
+        "claims": [
+            {
+                "passage": 1,
+                "claim": "The dispatcher hands over the CPU",
+                "quote": "The dispatcher gives control of the CPU",
+            }
+        ]
+    }
+    ids = [c.id for c in OS.rubric]
+    llm = FakeLLM({"planner": [plan_for(*ids)], "cheap": [extraction]})
+    with session(tmp_path, llm, library=library) as graph:
+        result = start_run(graph, OS, "r1")
+    (item,) = result.state["library_evidence"]
+    assert item.source.citation() == "osc.pdf, p. 7" and item.sections == ["all"]
+    assert result.state["library_report"].claims == 1
+    assert (tmp_path / "r1" / LIBRARY_EVIDENCE_FILE).exists()
+
+
+def test_a_brief_without_library_never_touches_it(tmp_path: Path):
+    library = FakeLibrary()
+    llm = FakeLLM(
+        {"planner": [GENERATED, plan_for("mechanism", "evidence-on-strength", "dosing-and-safety")]}
+    )
+    with session(tmp_path, llm, approve=True, library=library) as graph:
+        result = start_run(graph, CREATINE, "r1")
+    assert library.questions == []
+    assert result.state["library_evidence"] == []

@@ -122,6 +122,16 @@ class Evidence(Model):
     confidence: Literal["high", "medium", "low"] = "medium"
 
 
+class LibraryReport(Model):
+    """What the library stage did, for the run summary."""
+
+    questions: int = 0
+    passages: int = 0  # distinct passages sent to the model
+    claims: int = 0
+    unverified_quotes: int = 0  # paraphrased instead of copied: kept with low confidence
+    empty_questions: list[str] = []  # no passage helped
+
+
 # --- Evaluation ------------------------------------------------------------------------------
 
 
@@ -188,6 +198,7 @@ class State(TypedDict, total=False):
     rubric_generated: bool  # true: pause for approval before research
     plan: Plan
     library_evidence: list[Evidence]
+    library_report: LibraryReport
     evidence: list[Evidence]  # merged and numbered
     gaps: list[str]  # ids of sections with no evidence
     draft: str

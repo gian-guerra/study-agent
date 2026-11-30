@@ -18,8 +18,9 @@ from study_agent.graph import (
 )
 from study_agent.llm import LiteLLMClient, LLMError, Usage, missing_keys
 from study_agent.rubric import RubricError, render_rubric
+from study_agent.stages.library_rag import LibraryError, open_library
 from study_agent.stages.planner import PlannerError, make_plan, rubric_for
-from study_agent.state import Criterion, Plan
+from study_agent.state import Criterion, Plan, State
 
 app = typer.Typer(
     help="A study and research agent: a cited report and a cheatsheet from a brief.",
@@ -77,14 +78,17 @@ def resume(
 def _run(step, approve: bool = False) -> None:
     settings = get_settings()
     llm = LiteLLMClient.from_settings(settings)
-    with checkpointer(settings.runs_dir) as checkpoints:
-        graph = build_graph(llm, settings.runs_dir, checkpoints, approve=approve)
+    with (
+        checkpointer(settings.runs_dir) as checkpoints,
+        open_library(get_library_settings()) as library,
+    ):
+        graph = build_graph(llm, settings.runs_dir, checkpoints, library, approve=approve)
         try:
             result = step(graph)
         except RubricError as e:
             raise fail(f"{e}\nFix the rubric file, then run `sa resume` again.") from None
-        except (LLMError, PlannerError, RunError) as e:
-            raise fail(str(e)) from None
+        except (LLMError, PlannerError, RunError, LibraryError) as e:
+            raise fail(f"{e}\nThe run is saved: fix the cause, then `sa resume` it.") from None
 
     state = result.state
     if result.paused_at == "approve_rubric":
@@ -94,9 +98,31 @@ def _run(step, approve: bool = False) -> None:
         typer.echo(f"  then continue with: sa resume {result.run_id}")
     else:
         _print_plan(state["plan"])
+        _print_evidence(state)
         typer.secho(f"\nRun {result.run_id} finished.", bold=True)
         typer.echo(f"  Files: {settings.runs_dir / result.run_id}")
     _print_usage(llm.usage)
+
+
+def _print_evidence(state: State) -> None:
+    evidence, report = state.get("library_evidence", []), state.get("library_report")
+    if not report or not report.questions:
+        return
+    typer.secho("\nlibrary evidence", bold=True)
+    typer.echo(
+        f"  {report.claims} claims from {report.passages} passages for {report.questions} questions"
+    )
+    if report.unverified_quotes:
+        typer.secho(
+            f"  {report.unverified_quotes} quotes didn't match their passage: "
+            "kept as low-confidence claims without a quote",
+            fg="yellow",
+        )
+    for section in state["plan"].sections:
+        items = [e for e in evidence if section.id in e.sections]
+        typer.secho(f"  {section.title}: {len(items)} claims", bold=not items)
+        for e in items[:2]:
+            typer.echo(f"    - {e.claim}  [{e.source.citation()}]")
 
 
 def _print_rubric(rubric: list[Criterion], topic: str, label: str) -> None:
