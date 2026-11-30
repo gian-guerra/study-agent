@@ -142,6 +142,25 @@ class MergeReport(Model):
     one_sided: list[str]  # sections where one source gives most of the claims
 
 
+# --- Draft -----------------------------------------------------------------------------------
+
+
+class DraftSection(Model):
+    id: str  # the outline section it writes
+    title: str
+    text: str  # Markdown body, citing evidence as [12]
+    cited: list[int] = []  # evidence ids it cites
+    gap: bool = False  # no evidence: the text says so instead of inventing support
+    invalid_citations: list[int] = []  # cited ids it wasn't given; removed from the text
+
+
+class Draft(Model):
+    sections: list[DraftSection]
+
+    def cited(self) -> list[int]:
+        return sorted({n for s in self.sections for n in s.cited})
+
+
 # --- Evaluation ------------------------------------------------------------------------------
 
 
@@ -211,5 +230,5 @@ class State(TypedDict, total=False):
     library_report: LibraryReport
     evidence: list[Evidence]  # merged and numbered
     merge_report: MergeReport  # includes the gaps: sections with no evidence
-    draft: str
+    draft: Draft
     evaluations: list[Evaluation]  # one per revision round; the last is the current one
