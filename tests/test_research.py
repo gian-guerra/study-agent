@@ -177,6 +177,11 @@ def test_mistakes_are_shown_to_the_agent_not_raised():
     assert seen[1] == "Error: web_search isn't available in this run"
     assert seen[4] == "Error: H1 was already read for this question"
     assert report.tool_errors == 3 and report.steps == 5
+    assert report.errors == [
+        "there is no H1; results so far are H1 to H0",
+        "web_search isn't available in this run",
+        "H1 was already read for this question",
+    ]
     # web_search is only offered when it's available.
     assert "- web_search" not in llm.calls[0].messages[0]["content"]
     assert "- web_search" in load_system(web=True)

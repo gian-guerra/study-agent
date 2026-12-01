@@ -8,6 +8,8 @@ back to the model instead of crashing, so it can try something else.
 Every tool takes an `httpx.Client`, so tests swap the network for a fake transport.
 """
 
+import time
+
 import httpx
 
 from study_agent.state import EvidenceLevel, Model, Source
@@ -49,16 +51,39 @@ def get(client: httpx.Client, tool: str, url: str, **kwargs) -> httpx.Response:
     return _send(client, tool, "GET", url, **kwargs)
 
 
+# Waits before the second and third try. Public APIs have slow moments (Europe PMC timed
+# out on 2 of 4 quick searches in a live run) and rate limits; one try lost 41 agent steps.
+RETRY_DELAYS = (2.0, 5.0)
+RETRY_STATUS = {429, 500, 502, 503, 504}
+
+
 def _send(client: httpx.Client, tool: str, method: str, url: str, **kwargs) -> httpx.Response:
-    try:
-        response = client.request(method, url, **kwargs)
-    except httpx.TimeoutException:
-        raise ToolError(f"{tool}: {url} timed out") from None
-    except httpx.HTTPError as e:
-        raise ToolError(f"{tool}: couldn't reach {url} ({type(e).__name__})") from None
-    if response.status_code >= 400:
-        raise ToolError(f"{tool}: {url} answered HTTP {response.status_code}")
-    return response
+    for attempt in range(len(RETRY_DELAYS) + 1):
+        last = attempt == len(RETRY_DELAYS)
+        try:
+            response = client.request(method, url, **kwargs)
+        except httpx.TimeoutException:
+            if last:
+                raise ToolError(f"{tool}: {url} timed out") from None
+        except httpx.HTTPError as e:
+            if last or not isinstance(e, httpx.TransportError):
+                raise ToolError(f"{tool}: couldn't reach {url} ({type(e).__name__})") from None
+        else:
+            if response.status_code < 400:
+                return response
+            if last or response.status_code not in RETRY_STATUS:
+                raise ToolError(f"{tool}: {url} answered HTTP {response.status_code}")
+            wait = _retry_after(response)
+            if wait is not None:
+                time.sleep(min(wait, 10.0))
+                continue
+        time.sleep(RETRY_DELAYS[attempt])
+    raise AssertionError("unreachable")
+
+
+def _retry_after(response: httpx.Response) -> float | None:
+    value = response.headers.get("retry-after", "")
+    return float(value) if value.replace(".", "", 1).isdigit() else None
 
 
 def post(client: httpx.Client, tool: str, url: str, **kwargs) -> httpx.Response:

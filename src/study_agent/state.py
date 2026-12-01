@@ -164,6 +164,7 @@ class ResearchReport(Model):
     claims: int = 0
     unverified_quotes: int = 0
     tool_errors: int = 0
+    errors: list[str] = []  # distinct error messages (at most 10), to see what went wrong
     out_of_budget: list[str] = []  # stopped by the question's budget, not by the agent
     skipped: list[str] = []  # never researched: the run's budget was spent
     empty_questions: list[str] = []  # nothing citable found

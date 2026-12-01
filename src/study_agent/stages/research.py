@@ -137,6 +137,8 @@ def _research(run: _Run, section: Section, question: str, budget: int) -> None:
             observation, claims = _act(run, step, section, question, hits, read)
         except ToolError as e:
             run.report.tool_errors += 1
+            if str(e) not in run.report.errors and len(run.report.errors) < 10:
+                run.report.errors.append(str(e))
             observation, claims = f"Error: {e}", 0
         found += claims
         messages = messages + [

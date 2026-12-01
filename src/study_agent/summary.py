@@ -47,7 +47,8 @@ def _evidence(state: State) -> list[str]:
                 "kept as low-confidence claims without a quote."
             )
         if research.tool_errors:
-            lines.append(f"- {research.tool_errors} tool calls failed (the agent tried again).")
+            lines.append(f"- {research.tool_errors} tool calls failed (the agent tried again):")
+            lines += [f"  - {e}" for e in research.errors[:5]]
         if research.out_of_budget:
             lines.append(
                 f"- {len(research.out_of_budget)} questions hit their step budget before the "

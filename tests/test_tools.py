@@ -182,7 +182,7 @@ def test_fetch_page_failures_are_readable(handler, url, message):
         fetch_page(fake(handler), url)
 
 
-def test_network_failures_become_tool_errors():
+def test_network_failures_become_tool_errors(no_wait):
     def timeout(request):
         raise httpx.ConnectTimeout("slow")
 
@@ -314,3 +314,53 @@ def test_a_bot_check_page_is_an_error_not_content():
     client = fake(lambda r: httpx.Response(200, text=html, headers={"content-type": "text/html"}))
     with pytest.raises(ToolError, match="bot check"):
         fetch_page(client, "https://pmc.example/x")
+
+
+@pytest.fixture
+def no_wait(monkeypatch):
+    import study_agent.tools as tools
+
+    monkeypatch.setattr(tools, "RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(tools.time, "sleep", lambda s: None)
+
+
+def test_slow_moments_and_rate_limits_are_retried(no_wait):
+    from study_agent.tools.europepmc import paper_search
+
+    answers = iter(
+        [
+            httpx.ConnectTimeout("slow"),
+            httpx.Response(429, headers={"retry-after": "1"}),
+            httpx.Response(200, json={"resultList": {"result": []}}),
+        ]
+    )
+
+    def handler(request):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    assert paper_search(fake(handler), "creatine") == []
+
+
+def test_retries_give_up_after_three_tries_and_never_retry_a_404(no_wait):
+    calls = []
+
+    def timeout(request):
+        calls.append(request)
+        raise httpx.ReadTimeout("slow")
+
+    with pytest.raises(ToolError, match="timed out"):
+        arxiv_search(fake(timeout), "x")
+    assert len(calls) == 3
+
+    calls.clear()
+
+    def missing(request):
+        calls.append(request)
+        return httpx.Response(404)
+
+    with pytest.raises(ToolError, match="HTTP 404"):
+        fetch_page(fake(missing), "https://example.org/x")
+    assert len(calls) == 1
