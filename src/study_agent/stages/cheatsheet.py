@@ -80,6 +80,11 @@ class SheetReview(Model):
 
 
 MAX_CONCEPTS = 8
+CONCEPT_SHARE = 0.6  # of the two pages: the concepts are the point, the extras support them
+
+
+def _concept_words(c: Concept) -> int:
+    return len(" ".join([c.name, c.plain, c.analogy, c.definition, c.example, c.why]).split())
 
 
 # --- Writing ---------------------------------------------------------------------------------
@@ -263,14 +268,27 @@ def check_cheatsheet(
                     "it in a few words here, or say it without the term.",
                 )
 
-    # Two pages.
+    # Two pages. A vague "be shorter" loses to accuracy fixes, which add qualifications, so
+    # each part gets a word budget: concepts share most of the page, the extras the rest.
     check.words = len(render_cheatsheet(brief, sheet, []).split())
     if check.words > max_words:
+        budget = int(max_words * CONCEPT_SHARE / len(sheet.concepts))
         for c in sheet.concepts:
+            words = _concept_words(c)
+            if words > budget:
+                fix(
+                    f"concept:{c.name}",
+                    f"The cheatsheet is {check.words} words, over its two-page limit of "
+                    f"{max_words}. This concept is {words} words: cut it to at most {budget}, "
+                    f"about {budget // 5} per field, keeping the citations.",
+                )
+        extras = check.words - sum(_concept_words(c) for c in sheet.concepts)
+        if extras > max_words * (1 - CONCEPT_SHARE):
             fix(
-                f"concept:{c.name}",
-                f"The cheatsheet is {check.words} words, over the two-page limit of "
-                f"{max_words}: keep each field to one or two short sentences.",
+                "extras",
+                f"The links, confusions, glossary and self-test are {extras} words: cut them to "
+                f"at most {round(max_words * (1 - CONCEPT_SHARE))}. At most 6 questions with "
+                "one-sentence answers, 3 confusions, and only the terms a beginner needs.",
             )
 
     # Coverage: a section with evidence that no concept draws on.

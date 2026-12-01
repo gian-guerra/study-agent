@@ -247,7 +247,10 @@ def test_code_catches_jargon_order_length_and_coverage():
         t == "concept:Status" and "uses 'Prestige' before that is explained (concept 2)" in f
         for t, f in fixes
     )
-    assert any("over the two-page limit of 20" in f for _, f in fixes)
+    assert any(
+        "over its two-page limit of 20. This concept is" in f and "at most 6," in f
+        for _, f in fixes
+    )
     assert ("section:power", "No concept covers 'Status and power'.") in fixes
     assert check.jargon == 2 and check.uncovered == ["power"] and check.words > 20
 
