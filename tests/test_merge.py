@@ -92,3 +92,95 @@ def test_gaps_and_source_spread_per_section():
 def test_no_evidence_means_every_section_is_a_gap():
     merged, report = merge_evidence([], PLAN, fake_embed({}))
     assert merged == [] and report.gaps == ["intro", "mechanisms", "evidence"]
+
+
+# --- Cross-source -----------------------------------------------------------------------------
+
+
+def web(claim, title, level=None, kind="paper", section="evidence", quote="q"):
+    return Evidence(
+        claim=claim,
+        quote=quote,
+        source=Source(kind=kind, title=title, url=f"https://x/{title}"),
+        evidence_level=level,
+        sections=[section],
+        confidence="high" if quote else "low",
+    )
+
+
+def test_the_stronger_source_is_kept_for_the_same_claim():
+    trial = web("Creatine helps memory", "Trial", level="rct")
+    meta = web("Creatine improves memory", "Meta", level="meta-analysis")
+    blog = web("Creatine boosts memory", "Blog", kind="web")
+    embed = fake_embed({c.claim: 0 for c in (trial, meta, blog)})
+    (kept,), report = merge_evidence([blog, trial, meta], PLAN, embed)
+    assert kept.source.title == "Meta"
+    assert report.stronger_kept == 2
+
+    # My library outranks any level; a verified quote outranks the library.
+    notes = ev("Creatine aids memory", "lecture.pdf", "evidence")
+    embed = fake_embed({"Creatine improves memory": 0, "Creatine aids memory": 0})
+    (kept,), _ = merge_evidence([meta, notes], PLAN, embed)
+    assert kept.source.title == "lecture.pdf"
+    unquoted = ev("Creatine aids memory", "lecture.pdf", "evidence", quote=None)
+    (kept,), _ = merge_evidence([meta, unquoted], PLAN, embed)
+    assert kept.source.title == "Meta"
+
+
+def angle_embed(angles: dict[str, float]):
+    """Unit vectors at given angles: similarity = cos(difference)."""
+    return lambda texts: [[math.cos(angles[t]), math.sin(angles[t])] for t in texts]
+
+
+def test_contradictions_between_sources_are_flagged_on_both_items():
+    from study_agent.llm import FakeLLM
+    from study_agent.stages.merge import find_conflicts
+
+    items = [
+        web("Creatine improves memory", "Trial", level="rct").model_copy(update={"id": 1}),
+        web("Creatine has no effect on memory", "Meta", level="meta-analysis").model_copy(
+            update={"id": 2}
+        ),
+        web("Creatine is safe", "Review").model_copy(update={"id": 3}),
+        web("Creatine improves recall", "Trial").model_copy(update={"id": 4}),  # same source
+    ]
+    embed = angle_embed(
+        {
+            "Creatine improves memory": 0.0,
+            "Creatine has no effect on memory": 0.5,  # cos 0.88: related, not a duplicate
+            "Creatine is safe": 1.5,  # unrelated
+            "Creatine improves recall": 0.3,  # related to 1, but the same source
+        }
+    )
+    llm = FakeLLM(
+        {
+            "evaluator": [
+                {
+                    "conflicts": [
+                        {"pair": 1, "note": "A trial finds a gain; a meta-analysis finds none."}
+                    ]
+                }
+            ]
+        }
+    )
+    flagged, count = find_conflicts(items, PLAN, embed, llm)
+    assert count == 1
+    (call,) = llm.calls
+    prompt = call.messages[-1]["content"]
+    # Only 1-2: 1-4 share a source, 2-4 are near-duplicates (cos 0.98), 3 is unrelated.
+    assert "P1:" in prompt and "P2:" not in prompt
+    assert "(Meta, meta-analysis)" in prompt
+    one, two, three, four = flagged
+    assert [c.with_id for c in one.conflicts] == [2]
+    assert [c.with_id for c in two.conflicts] == [1]
+    assert two.conflicts[0].note.startswith("A trial finds a gain")
+    assert three.conflicts == four.conflicts == []
+
+
+def test_no_candidates_no_model_call():
+    from study_agent.llm import FakeLLM
+    from study_agent.stages.merge import find_conflicts
+
+    items = [web("a", "A").model_copy(update={"id": 1}), web("b", "B").model_copy(update={"id": 2})]
+    flagged, count = find_conflicts(items, PLAN, angle_embed({"a": 0.0, "b": 1.5}), FakeLLM({}))
+    assert count == 0 and flagged == items

@@ -123,6 +123,13 @@ class Source(Model):
         return ". ".join(p.strip().rstrip(".") for p in parts if p and p.strip())
 
 
+class Conflict(Model):
+    """Another evidence item that contradicts this one, and how."""
+
+    with_id: int  # the other item's evidence number
+    note: str  # what each says, e.g. "a trial finds a 5% gain; a meta-analysis finds none"
+
+
 class Evidence(Model):
     """One claim with the source that supports it. The only thing writers may cite."""
 
@@ -133,6 +140,7 @@ class Evidence(Model):
     evidence_level: EvidenceLevel | None = None
     sections: list[str] = []  # ids of the outline sections it supports
     confidence: Literal["high", "medium", "low"] = "medium"
+    conflicts: list[Conflict] = []  # set by the merge: sources that disagree with this one
 
 
 class LibraryReport(Model):
@@ -156,6 +164,7 @@ class ResearchReport(Model):
     claims: int = 0
     unverified_quotes: int = 0
     tool_errors: int = 0
+    errors: list[str] = []  # distinct error messages (at most 10), to see what went wrong
     out_of_budget: list[str] = []  # stopped by the question's budget, not by the agent
     skipped: list[str] = []  # never researched: the run's budget was spent
     empty_questions: list[str] = []  # nothing citable found
@@ -169,6 +178,8 @@ class MergeReport(Model):
     gaps: list[str]  # ids of sections with no evidence
     sources: dict[str, dict[str, int]]  # section id -> claims per source, most first
     one_sided: list[str]  # sections where one source gives most of the claims
+    conflicts: int = 0  # pairs of items from different sources that contradict each other
+    stronger_kept: int = 0  # duplicates across sources where the stronger source was kept
 
 
 # --- Draft -----------------------------------------------------------------------------------

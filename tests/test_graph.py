@@ -461,3 +461,69 @@ def test_web_evidence_is_researched_saved_and_cited(tmp_path: Path):
     assert result.state["merge_report"].gaps == []
     report = (tmp_path / "outputs" / brief.slug / REPORT_FILE).read_text()
     assert '[1] Ana Silva (2024). Creatine trial. https://doi.org/1. [rct] "improved' in report
+
+
+def test_a_rerun_from_merge_or_research_works_on_the_parallel_graph(tmp_path: Path):
+    finished_run(tmp_path)
+    llm = FakeLLM({"writer": [{"text": "Again [1]."}], "evaluator": passing_evaluation()})
+    with session(tmp_path, llm) as graph:
+        result = restart_run(graph, "source", "merge", tmp_path, run_id="from-merge")
+    assert result.paused_at is None and len(result.state["evidence"]) == 1
+
+    # From research: both evidence branches run again (the brief has no web, so only the
+    # library does), and the plan is reused.
+    llm = FakeLLM(
+        {
+            "cheap": [EXTRACTION],
+            "writer": [{"text": "Again [1]."}],
+            "evaluator": passing_evaluation(),
+        }
+    )
+    library = FakeLibrary({"What is creatine?": [creatine_chunk()]})
+    with session(tmp_path, llm, library=library) as graph:
+        result = restart_run(graph, "source", "research", tmp_path, run_id="from-research")
+    assert library.questions == ["What is creatine?"]
+    assert result.paused_at is None
+    assert (tmp_path / "from-research" / PLAN_FILE).exists()
+
+
+def test_library_and_web_evidence_are_gathered_in_parallel_and_merged(tmp_path: Path):
+    from study_agent.stages.research import Toolbox
+    from study_agent.state import Source
+    from study_agent.tools import Hit, Page
+
+    chunk = creatine_chunk()
+    paper = Hit(
+        source=Source(kind="paper", title="Creatine trial", url="https://doi.org/1"),
+        snippet=chunk.text,  # the same text, so either extraction answer verifies
+        read_url="https://doi.org/1",
+        full_text=False,
+    )
+    toolbox = Toolbox(
+        search={"paper_search": lambda q: [paper]},
+        wikipedia=lambda q: Page(source=paper.source, text=""),
+        fetch=lambda url: Page(source=paper.source, text=""),
+    )
+    brief = OS.model_copy(update={"web": True})
+    ids = [c.id for c in OS.rubric]
+    llm = FakeLLM(
+        {
+            "planner": [plan_for(*ids)],
+            "researcher": [
+                {"action": "paper_search", "query": "creatine"},
+                {"action": "read", "hit": 1},
+                {"action": "done"},
+            ],
+            "cheap": [EXTRACTION, EXTRACTION],  # one per branch, in whichever order they run
+            "writer": [{"text": "Creatine raises phosphocreatine [1][2]."}],
+            "evaluator": passing_evaluation(),
+        }
+    )
+    library = FakeLibrary({"What is creatine?": [chunk]})
+    with session(tmp_path, llm, library=library, toolbox=toolbox) as graph:
+        result = start_run(graph, brief, "r1")
+    kinds = sorted(e.source.kind for e in result.state["evidence"])
+    assert kinds == ["library", "paper"]
+    assert [e.id for e in result.state["evidence"]] == [1, 2]
+    assert (tmp_path / "r1" / LIBRARY_EVIDENCE_FILE).exists()
+    assert (tmp_path / "r1" / WEB_EVIDENCE_FILE).exists()
