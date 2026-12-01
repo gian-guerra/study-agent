@@ -19,6 +19,7 @@ Goal: $goal
 Learner's notes: $notes
 
 Concept: $concept
+Analogies other concepts already use (pick a different one): $analogies
 
 Evidence:
 $evidence

@@ -148,3 +148,21 @@ def test_a_cheatsheet_needs_at_least_one_concept_with_evidence():
     llm = FakeLLM({"writer": [{"topic": "t", "concepts": [{"name": "X", "evidence": [99]}]}]})
     with pytest.raises(ValueError, match="no concept had evidence"):
         write_cheatsheet(BRIEF, PLAN, EVIDENCE, llm)
+
+
+def test_each_concept_hears_the_analogies_already_used_and_sources_are_grouped():
+    llm = scripted()
+    sheet = write_cheatsheet(
+        BRIEF, PLAN, EVIDENCE + [ev(4, "Prestige is earned", kind="paper")], llm
+    )
+    assert "already use (pick a different one): (none yet)" in llm.calls[1].messages[-1]["content"]
+    assert (
+        "already use (pick a different one): Like a captain."
+        in llm.calls[2].messages[-1]["content"]
+    )
+
+    sheet = sheet.model_copy(
+        update={"concepts": [sheet.concepts[0].model_copy(update={"evidence": [3, 4]})]}
+    )
+    text = render_cheatsheet(BRIEF, sheet, EVIDENCE + [ev(4, "Prestige is earned", kind="paper")])
+    assert "[3][4] Joey Cheng (2013). Prestige study. https://doi.org/x. [rct]" in text

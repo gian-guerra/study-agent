@@ -88,6 +88,7 @@ def write_cheatsheet(brief: Brief, plan: Plan, evidence: list[Evidence], llm: LL
                 goal=brief.goal,
                 notes=brief.notes or "(none)",
                 concept=pick.name,
+                analogies="; ".join(c.analogy for c in concepts) or "(none yet)",
                 evidence=evidence_lines(items),
             ),
             ConceptText,
@@ -170,14 +171,15 @@ def render_cheatsheet(brief: Brief, sheet: Cheatsheet, evidence: list[Evidence])
             f"- **Why it matters:** {c.why}\n",
         ]
 
-    if sheet.links:
+    ids = {c.name: f"c{n}" for n, c in enumerate(sheet.concepts, 1)}
+    links = [k for k in sheet.links if k.source in ids and k.target in ids]
+    if links:
         out.append("## How they connect\n")
         out.append("```mermaid\nflowchart LR")
-        ids = {c.name: f"c{n}" for n, c in enumerate(sheet.concepts, 1)}
         out += [f'    {ids[c.name]}["{_label(c.name)}"]' for c in sheet.concepts]
-        out += [f'    {ids[k.source]} -->|"{_label(k.how)}"| {ids[k.target]}' for k in sheet.links]
+        out += [f'    {ids[k.source]} -->|"{_label(k.how)}"| {ids[k.target]}' for k in links]
         out.append("```\n")
-        out += [f"- {k.source} → {k.how} → {k.target}" for k in sheet.links]
+        out += [f"- {k.source} → {k.how} → {k.target}" for k in links]
         out.append("")
 
     if sheet.confusions:
@@ -197,12 +199,16 @@ def render_cheatsheet(brief: Brief, sheet: Cheatsheet, evidence: list[Evidence])
         out += [f"{n}. {q.answer}" for n, q in enumerate(sheet.self_test, 1)]
         out.append("\n</details>\n")
 
-    cited = [by_id[n] for n in sheet.cited() if n in by_id]
-    if cited:
-        out.append("## Sources\n")
-        for e in cited:
+    # One line per source: several evidence numbers often come from the same paper.
+    sources: dict[str, list[int]] = {}
+    for n in sheet.cited():
+        if n in by_id:
+            e = by_id[n]
             level = f" [{e.evidence_level}]" if e.evidence_level else ""
-            out.append(f"[{e.id}] {e.source.reference()}.{level}")
+            sources.setdefault(f"{e.source.reference()}.{level}", []).append(n)
+    if sources:
+        out.append("## Sources\n")
+        out += [f"{''.join(f'[{n}]' for n in ids)} {ref}" for ref, ids in sources.items()]
     return "\n".join(out) + "\n"
 
 
