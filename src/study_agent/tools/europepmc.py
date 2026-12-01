@@ -54,6 +54,7 @@ def _hit(r: dict) -> Hit:
         ),
         snippet=re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", r.get("abstractText", ""))).strip(),
         read_url=_open_access(r) or page,
+        full_text=_open_access(r) is not None,
         evidence_level=next((level for name, level in LEVELS if name in types), None),
     )
 

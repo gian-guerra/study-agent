@@ -28,6 +28,7 @@ class Hit(Model):
     source: Source
     snippet: str  # abstract, summary or the provider's extract
     read_url: str  # what to pass to fetch_page for the full text (an arXiv PDF, say)
+    full_text: bool = True  # False: read_url is paywalled or a landing page; use the snippet
     evidence_level: EvidenceLevel | None = None  # when the index says (a meta-analysis, say)
 
 

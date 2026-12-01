@@ -109,6 +109,19 @@ class Source(Model):
             parts.append(f"p. {self.page}")
         return ", ".join(parts)
 
+    def reference(self) -> str:
+        """Full form for the reference list: who, when, what, where.
+
+        "Silva, Chen et al. (2024). Creatine and memory. https://doi.org/10.1/abc"
+        A library document is its file name and page: "nihms788078.pdf, p. 3".
+        """
+        if self.kind == "library":
+            return self.citation()
+        who = ", ".join(self.authors[:2]) + (" et al." if len(self.authors) > 2 else "")
+        parts = [f"{who} ({self.year})" if who and self.year else who or str(self.year or "")]
+        parts += [self.title, self.url or ""]
+        return ". ".join(p.strip().rstrip(".") for p in parts if p and p.strip())
+
 
 class Evidence(Model):
     """One claim with the source that supports it. The only thing writers may cite."""
@@ -130,6 +143,22 @@ class LibraryReport(Model):
     claims: int = 0
     unverified_quotes: int = 0  # paraphrased instead of copied: kept with low confidence
     empty_questions: list[str] = []  # no passage helped
+
+
+class ResearchReport(Model):
+    """What the research agent did, for the run summary."""
+
+    questions: int = 0
+    steps: int = 0  # tool calls: searches and reads
+    searches: int = 0
+    reads: int = 0
+    abstract_only: int = 0  # reads of a paper without free full text
+    claims: int = 0
+    unverified_quotes: int = 0
+    tool_errors: int = 0
+    out_of_budget: list[str] = []  # stopped by the question's budget, not by the agent
+    skipped: list[str] = []  # never researched: the run's budget was spent
+    empty_questions: list[str] = []  # nothing citable found
 
 
 class MergeReport(Model):
@@ -243,6 +272,8 @@ class State(TypedDict, total=False):
     plan: Plan
     library_evidence: list[Evidence]
     library_report: LibraryReport
+    web_evidence: list[Evidence]  # from the research agent (papers, arXiv, the web)
+    research_report: ResearchReport
     evidence: list[Evidence]  # merged and numbered
     merge_report: MergeReport  # includes the gaps: sections with no evidence
     draft: Draft

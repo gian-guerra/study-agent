@@ -21,7 +21,7 @@ from typing import Any, Literal, get_args
 
 from not_trust_me_bro.config import Settings as LibrarySettings
 from not_trust_me_bro.config import get_settings as get_library_settings
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 __all__ = [
@@ -99,6 +99,11 @@ class Settings(BaseSettings):
     # Evidence merge: claims at least this similar (cosine, 0-1) are one claim. Measured on
     # real claims: >= 0.95 is the same sentence, 0.90-0.95 the same idea reworded, < 0.89
     # related but different points.
+    # The research agent's budgets, in tool calls (searches and reads). Each question gets
+    # its share of what's left, so later sections aren't starved.
+    research_steps_per_question: int = Field(default=8, ge=2)
+    research_max_steps: int = Field(default=150, ge=2)
+
     dedupe_threshold: float = 0.90
 
     # Evaluator loop: stop when the report scores at least `target_score` (out of 100) with

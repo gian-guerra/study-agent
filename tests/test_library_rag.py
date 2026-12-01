@@ -142,3 +142,19 @@ def test_the_social_status_example_searches_the_whole_library():
 
     brief = load_brief(Path(__file__).parent.parent / "briefs/examples/social-status.md")
     assert brief.library == "all" and brief.web is False
+
+
+def test_quotes_may_leave_out_in_text_citations_and_the_final_full_stop():
+    text = (
+        "Reviews highlight considerable risk of bias (Eckert, 2025; Pratt et al., 2026). "
+        "Doses of 3-5 g are safe [12]. Loading uses 20 g [3, 4]. See Smith (2019a) for more."
+    )
+    assert quote_in("Reviews highlight considerable risk of bias.", text)
+    assert quote_in("considerable risk of bias (Eckert, 2025; Pratt et al., 2026).", text)
+    assert quote_in("Doses of 3-5 g are safe. Loading uses 20 g", text)
+    assert quote_in("See Smith for more", text)
+    # Still strict about the words themselves, and an empty quote verifies nothing.
+    assert not quote_in("Reviews highlight a low risk of bias.", text)
+    assert not quote_in("(Eckert, 2025)", text)
+    # Brackets that aren't citations stay.
+    assert not quote_in("Doses of 3-5 g", "Doses of (about) 3-5 g")

@@ -112,14 +112,23 @@ def library_sources(brief: Brief, available: Callable[[], list[str]]) -> list[st
 # --- Evidence --------------------------------------------------------------------------------
 
 
+# In-text citations, which a model rightly leaves out of a quote: "(Eckert, 2025; Pratt et
+# al., 2026)" and "[12]", "[3, 4]", "[5-7]".
+CITATIONS = re.compile(r"\s*\([^()]*\b(?:1[89]|20)\d{2}[a-z]?\)|\s*\[\d+(?:\s*[-–,]\s*\d+)*\]")
+
+
 def _normalize(text: str) -> str:
     # PDF text breaks lines and hyphenates words; the model rejoins them when quoting.
     text = re.sub(r"-\s*\n\s*", "", text)
+    text = CITATIONS.sub("", text)
     return re.sub(r"\s+", " ", text).strip().lower()
 
 
 def quote_in(quote: str, passage: str) -> bool:
-    return bool(quote.strip()) and _normalize(quote) in _normalize(passage)
+    """Whether the quote is in the passage, give or take line breaks, hyphenation, case,
+    in-text citations and a final full stop."""
+    q = _normalize(quote).rstrip(" .")
+    return bool(q) and q in _normalize(passage)
 
 
 def gather_library_evidence(
