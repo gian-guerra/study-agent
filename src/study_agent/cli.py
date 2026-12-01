@@ -148,6 +148,10 @@ def _run(step, approve: bool = False, origin: str = "") -> None:
             typer.echo(
                 f"  Cheatsheet: {settings.outputs_dir / state['brief'].slug / 'cheatsheet.md'}"
             )
+            typer.echo(
+                f"  Anki cards: {settings.outputs_dir / state['brief'].slug / 'anki.csv'}"
+                "  (Anki: File → Import)"
+            )
         typer.echo(f"  Run files: {settings.runs_dir / result.run_id}")
 
 

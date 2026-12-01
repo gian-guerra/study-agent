@@ -579,6 +579,8 @@ def test_the_cheatsheet_branch_runs_next_to_the_report(tmp_path: Path):
     assert [c.name for c in result.state["cheatsheet"].concepts] == ["PCr"]
     sheet = (tmp_path / "outputs" / brief.slug / CHEATSHEET_FILE).read_text()
     assert "### 1. PCr" in sheet and "It raises PCr [1]." in sheet
+    cards = (tmp_path / "outputs" / brief.slug / "anki.csv").read_text()
+    assert cards.startswith("#separator:Comma") and "q?" in cards
     (check,) = result.state["cheatsheet_checks"]  # clean on the first check: no fix round
     assert check.fixes == []
     assert (tmp_path / "outputs" / brief.slug / REPORT_FILE).exists()

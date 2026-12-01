@@ -47,9 +47,32 @@ uv run sa resume <run-id>                          # continue after approving a 
 uv run sa rerun <run-id> --from writer             # a new run from a stage of an old one
 ```
 
-A run writes the report to `outputs/<topic>/report.md`. Its working files go in
-`runs/<run-id>/`: the rubric, the plan, the evidence, each round's draft, the evaluations,
-and `summary.md` (evidence per section, scores per round, tokens and cost per model).
+A run writes its outputs to `outputs/<topic>/`, depending on the brief's `outputs`:
+
+- `report.md`: the cited report, checked against the rubric.
+- `cheatsheet.md`: concepts from plain words to definition, a concept map, confusions,
+  glossary, self-test and sources, checked for accuracy and jargon.
+- `anki.csv`: the self-test and glossary as cards. In Anki (2.1.55 or newer): File → Import,
+  pick the file, Import. The deck, note type and tags come from the file; importing a
+  regenerated file updates the cards instead of duplicating them.
+
+Its working files go in `runs/<run-id>/`: the rubric, the plan, the evidence, each round's
+draft, the evaluations, and `summary.md` (evidence per section, scores per round, the
+cheatsheet checks, tokens and cost per model).
+
+### Writing a brief
+
+```markdown
+---
+topic: Creatine supplementation
+goal: Understand how creatine works, how strong the evidence is, and how to dose it safely
+outputs: [report, cheatsheet]   # either or both
+library: []                     # "all", a list of library sources, or [] for none
+web: true                       # let the research agent search papers and the web
+rubric: rubric.md               # optional; without one, the planner writes one for you to approve
+---
+Free notes: what you already know, the angle you want, what to skip.
+```
 
 `rerun` reuses everything before the stage you name, with the models of the current
 settings. It's the cheap way to compare models: `SA_PROFILE=cloud uv run sa rerun <run-id>

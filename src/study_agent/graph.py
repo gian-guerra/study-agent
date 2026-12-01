@@ -32,6 +32,7 @@ from pydantic import BaseModel
 
 from study_agent import state as state_module
 from study_agent.config import Settings
+from study_agent.exports.anki import render_anki
 from study_agent.llm import LLM
 from study_agent.rubric import load_rubric, render_rubric
 from study_agent.stages.cheatsheet import (
@@ -56,6 +57,7 @@ EVIDENCE_FILE = "evidence.json"  # merged and numbered: what the writer cites
 EVALUATIONS_FILE = "evaluations.json"
 REPORT_FILE = "report.md"  # in outputs/<topic>/
 CHEATSHEET_FILE = "cheatsheet.md"  # in outputs/<topic>/
+ANKI_FILE = "anki.csv"  # in outputs/<topic>/: import into Anki as is
 
 
 SUMMARY_FILE = "summary.md"
@@ -255,6 +257,8 @@ def build_graph(
         path = settings.outputs_dir / brief.slug / CHEATSHEET_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(render_cheatsheet(brief, sheet, state["evidence"]))
+        # UTF-8 with no BOM: Anki reads it as is, accents and symbols included.
+        (path.parent / ANKI_FILE).write_text(render_anki(brief, sheet, evidence), encoding="utf-8")
         save(state, "cheatsheet.json", sheet.model_dump_json(indent=2))
         return {"cheatsheet": sheet, "cheatsheet_checks": checks}
 
