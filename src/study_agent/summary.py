@@ -13,7 +13,8 @@ def render_summary(state: State, usage: Usage, origin: str = "") -> str:
     lines = [f"# Run {state['run_id']}", "", f"**{brief.topic}**: {brief.goal}"]
     if origin:
         lines += ["", origin]
-    lines += _evidence(state) + _sections(state) + _evaluations(state) + _usage(usage)
+    lines += _evidence(state) + _sections(state) + _evaluations(state) + _cheatsheet(state)
+    lines += _usage(usage)
     return "\n".join(lines) + "\n"
 
 
@@ -129,6 +130,26 @@ def _evaluations(state: State) -> list[str]:
     lines += [
         f"- {names.get(s.criterion, s.criterion)}: {s.score:g}/10" for s in evaluations[-1].scores
     ]
+    return lines
+
+
+def _cheatsheet(state: State) -> list[str]:
+    sheet = state.get("cheatsheet")
+    if not sheet:
+        return []
+    lines = [
+        "",
+        "## Cheatsheet",
+        "",
+        f"- {len(sheet.concepts)} concepts, {len(sheet.links)} links, "
+        f"{len(sheet.confusions)} confusions, {len(sheet.glossary)} glossary terms, "
+        f"{len(sheet.self_test)} self-test questions; cites {len(sheet.cited())} evidence items.",
+    ]
+    uncited = [c.name for c in sheet.concepts if not c.evidence]
+    if uncited:
+        lines.append(f"- ⚠ Concepts without a citation: {', '.join(uncited)}.")
+    if sheet.invalid_citations:
+        lines.append(f"- Removed citations to evidence it wasn't given: {sheet.invalid_citations}.")
     return lines
 
 

@@ -30,9 +30,11 @@ from study_agent.rubric import RubricError
 from study_agent.state import Plan
 
 EXAMPLES = Path(__file__).parent.parent / "briefs" / "examples"
-# Web research off: these tests are about the other stages (research has its own tests).
-OS = load_brief(EXAMPLES / "operating-systems.md").model_copy(update={"web": False})
-CREATINE = load_brief(EXAMPLES / "creatine.md").model_copy(update={"web": False})
+# Web research and the cheatsheet off: these tests are about the other stages (research and
+# the cheatsheet have their own tests).
+ONLY_REPORT = {"web": False, "outputs": ["report"]}
+OS = load_brief(EXAMPLES / "operating-systems.md").model_copy(update=ONLY_REPORT)
+CREATINE = load_brief(EXAMPLES / "creatine.md").model_copy(update=ONLY_REPORT)
 
 GENERATED = {
     "criteria": [
@@ -527,3 +529,55 @@ def test_library_and_web_evidence_are_gathered_in_parallel_and_merged(tmp_path: 
     assert [e.id for e in result.state["evidence"]] == [1, 2]
     assert (tmp_path / "r1" / LIBRARY_EVIDENCE_FILE).exists()
     assert (tmp_path / "r1" / WEB_EVIDENCE_FILE).exists()
+
+
+class WriterByType(FakeLLM):
+    """The writer and the cheatsheet run in parallel and both use the writer role, so the
+    order of their calls varies. This answers writer calls by the type they ask for."""
+
+    def __init__(self, responses, writer: dict[str, list]):
+        super().__init__(responses)
+        self.typed = {name: FakeLLM({"writer": queue}) for name, queue in writer.items()}
+
+    def complete(self, role, messages, response_model):
+        if role == "writer":
+            return self.typed[response_model.__name__].complete(role, messages, response_model)
+        return super().complete(role, messages, response_model)
+
+
+def test_the_cheatsheet_branch_runs_next_to_the_report(tmp_path: Path):
+    from study_agent.graph import CHEATSHEET_FILE
+
+    brief = OS.model_copy(update={"outputs": ["report", "cheatsheet"]})
+    ids = [c.id for c in OS.rubric]
+    concept = {
+        "plain": "p",
+        "analogy": "a",
+        "definition": "It raises PCr [1].",
+        "example": "e",
+        "why": "w",
+    }
+    llm = WriterByType(
+        {"planner": [plan_for(*ids)], "cheap": [EXTRACTION], "evaluator": passing_evaluation()},
+        writer={
+            "SectionText": [{"text": "Creatine raises phosphocreatine [1]."}],
+            "ConceptPlan": [{"topic": "t", "concepts": [{"name": "PCr", "evidence": [1]}]}],
+            "ConceptText": [concept],
+            "Extras": [{"self_test": [{"question": "q?", "answer": "PCr rises [1]."}]}],
+        },
+    )
+    library = FakeLibrary({"What is creatine?": [creatine_chunk()]})
+    with session(tmp_path, llm, library=library) as graph:
+        result = start_run(graph, brief, "r1")
+    assert result.paused_at is None
+    assert [c.name for c in result.state["cheatsheet"].concepts] == ["PCr"]
+    sheet = (tmp_path / "outputs" / brief.slug / CHEATSHEET_FILE).read_text()
+    assert "### 1. PCr" in sheet and "It raises PCr [1]." in sheet
+    assert (tmp_path / "outputs" / brief.slug / REPORT_FILE).exists()
+
+
+def test_no_cheatsheet_unless_the_brief_asks(tmp_path: Path):
+    ids = [c.id for c in OS.rubric]
+    with session(tmp_path, FakeLLM({"planner": [plan_for(*ids)]})) as graph:
+        result = start_run(graph, OS, "r1")  # outputs: [report]
+    assert "cheatsheet" not in result.state

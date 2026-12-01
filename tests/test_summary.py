@@ -86,3 +86,27 @@ def test_a_run_that_stopped_early_only_shows_what_it_did():
     state = {k: v for k, v in finished_state().items() if k in ("run_id", "brief", "rubric")}
     text = render_summary(state, Usage())
     assert "## Evidence" not in text and "## Sections" not in text and "## Model" not in text
+
+
+def test_the_summary_reports_the_cheatsheet():
+    from study_agent.state import Cheatsheet, Concept, Question
+
+    state = finished_state()
+    state["cheatsheet"] = Cheatsheet(
+        topic="t",
+        concepts=[
+            Concept(
+                name="A", plain="p", analogy="a", definition="d", example="e", why="w", evidence=[1]
+            ),
+            Concept(name="B", plain="p", analogy="a", definition="d", example="e", why="w"),
+        ],
+        self_test=[Question(question="q", answer="a", evidence=[2])],
+        invalid_citations=[9],
+    )
+    text = render_summary(state, Usage())
+    assert (
+        "- 2 concepts, 0 links, 0 confusions, 0 glossary terms, 1 self-test questions; cites 2"
+        in text
+    )
+    assert "Concepts without a citation: B." in text
+    assert "evidence it wasn't given: [9]" in text

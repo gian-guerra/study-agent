@@ -144,6 +144,10 @@ def _run(step, approve: bool = False, origin: str = "") -> None:
         typer.echo(summary)
         typer.secho(f"Run {result.run_id} finished.", bold=True)
         typer.echo(f"  Report: {settings.outputs_dir / state['brief'].slug / 'report.md'}")
+        if state.get("cheatsheet"):
+            typer.echo(
+                f"  Cheatsheet: {settings.outputs_dir / state['brief'].slug / 'cheatsheet.md'}"
+            )
         typer.echo(f"  Run files: {settings.runs_dir / result.run_id}")
 
 

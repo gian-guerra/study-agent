@@ -46,7 +46,7 @@ def strip_citations(text: str, ids: set[int]) -> str:
     return re.sub(r" +([.,;:])", r"\1", re.sub(r"[ \t]{2,}", " ", text))
 
 
-def _evidence_lines(items: list[Evidence]) -> str:
+def evidence_lines(items: list[Evidence]) -> str:
     lines = []
     for e in items:
         quote = f' Quote: "{e.quote}"' if e.quote else " (unverified quote)"
@@ -107,7 +107,7 @@ def write_section(
         title=section.title,
         purpose=section.purpose,
         criteria=_criteria_lines(section, rubric),
-        evidence=_evidence_lines(items),
+        evidence=evidence_lines(items),
         revision=revision,
     )
     allowed = {e.id for e in items}

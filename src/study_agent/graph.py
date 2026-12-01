@@ -11,7 +11,8 @@ writer doesn't repeat the retrieval, and the writer can switch models without se
 
     brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag ┐
                                                                     -> research    ┴-> merge
-          -> writer -> evaluate -> (revise -> evaluate)* -> finalize -> END
+    merge -> writer -> evaluate -> (revise -> evaluate)* -> finalize -> END   (report branch)
+    merge -> cheatsheet -> END                                                (study branch)
 """
 
 import shutil
@@ -33,6 +34,7 @@ from study_agent import state as state_module
 from study_agent.config import Settings
 from study_agent.llm import LLM
 from study_agent.rubric import load_rubric, render_rubric
+from study_agent.stages.cheatsheet import render_cheatsheet, write_cheatsheet
 from study_agent.stages.evaluator import evaluate, next_step, revise
 from study_agent.stages.library_rag import Library, gather_library_evidence, library_sources
 from study_agent.stages.merge import Embed, find_conflicts, merge_evidence
@@ -48,6 +50,7 @@ WEB_EVIDENCE_FILE = "web-evidence.json"
 EVIDENCE_FILE = "evidence.json"  # merged and numbered: what the writer cites
 EVALUATIONS_FILE = "evaluations.json"
 REPORT_FILE = "report.md"  # in outputs/<topic>/
+CHEATSHEET_FILE = "cheatsheet.md"  # in outputs/<topic>/
 
 
 SUMMARY_FILE = "summary.md"
@@ -228,6 +231,17 @@ def build_graph(
         )
         return {"draft": draft}
 
+    def cheatsheet(state: State) -> State:
+        brief = state["brief"]
+        if "cheatsheet" not in brief.outputs or not state["evidence"]:
+            return {}
+        sheet = write_cheatsheet(brief, state["plan"], state["evidence"], llm)
+        path = settings.outputs_dir / brief.slug / CHEATSHEET_FILE
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_cheatsheet(brief, sheet, state["evidence"]))
+        save(state, "cheatsheet.json", sheet.model_dump_json(indent=2))
+        return {"cheatsheet": sheet}
+
     def finalize(state: State) -> State:
         brief = state["brief"]
         path = settings.outputs_dir / brief.slug / REPORT_FILE
@@ -246,6 +260,7 @@ def build_graph(
     graph.add_node("evaluate", evaluate_draft)
     graph.add_node("revise", revise_draft)
     graph.add_node("finalize", finalize)
+    graph.add_node("cheatsheet", cheatsheet)
     graph.add_edge(START, "rubric")
     graph.add_edge("rubric", "approve_rubric")
     graph.add_edge("approve_rubric", "plan")
@@ -254,6 +269,8 @@ def build_graph(
     graph.add_edge("plan", "research")
     graph.add_edge(["library_rag", "research"], "merge")
     graph.add_edge("merge", "writer")
+    graph.add_edge("merge", "cheatsheet")  # the study branch, in parallel with the report
+    graph.add_edge("cheatsheet", END)
     graph.add_edge("writer", "evaluate")
     graph.add_conditional_edges(
         "evaluate",
