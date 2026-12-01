@@ -61,6 +61,16 @@ def _evidence(state: State) -> list[str]:
         if research.empty_questions:
             lines.append(f"- {len(research.empty_questions)} questions found no citable evidence.")
     lines.append(f"- Merged: {merge.after} claims ({merge.before - merge.after} duplicates).")
+    if merge.stronger_kept:
+        lines.append(
+            f"- {merge.stronger_kept} duplicates came from another source: the stronger one "
+            "was kept."
+        )
+    if merge.conflicts:
+        lines.append(
+            f"- {merge.conflicts} conflicts between sources, flagged for the writer to discuss "
+            "(see evidence.json)."
+        )
     if merge.one_sided:
         lines.append(f"- One-sided (one source gives most claims): {', '.join(merge.one_sided)}.")
     return lines

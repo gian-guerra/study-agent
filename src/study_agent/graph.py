@@ -9,8 +9,9 @@ The checkpoints also let a run start again from a later stage (`sa rerun <run-id
 merge`): a new run copies the state the old one had just before that stage, so debugging the
 writer doesn't repeat the retrieval, and the writer can switch models without searching again.
 
-    brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag -> research
-          -> merge -> writer -> evaluate -> (revise -> evaluate)* -> finalize -> END
+    brief -> rubric -> approve_rubric (pauses if generated) -> plan -> library_rag ┐
+                                                                    -> research    ┴-> merge
+          -> writer -> evaluate -> (revise -> evaluate)* -> finalize -> END
 """
 
 import shutil
@@ -25,7 +26,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
-from langgraph.types import Command, interrupt
+from langgraph.types import Command, StateUpdate, interrupt
 from pydantic import BaseModel
 
 from study_agent import state as state_module
@@ -34,7 +35,7 @@ from study_agent.llm import LLM
 from study_agent.rubric import load_rubric, render_rubric
 from study_agent.stages.evaluator import evaluate, next_step, revise
 from study_agent.stages.library_rag import Library, gather_library_evidence, library_sources
-from study_agent.stages.merge import Embed, merge_evidence
+from study_agent.stages.merge import Embed, find_conflicts, merge_evidence
 from study_agent.stages.planner import make_plan, rubric_for
 from study_agent.stages.research import Toolbox, gather_web_evidence
 from study_agent.stages.writer import render_report, write_draft
@@ -58,13 +59,15 @@ def draft_file(round_: int) -> str:
 
 # The stages a run can restart from, in order, with the node that runs just before each and
 # the readable file each one writes (copied to the new run when it comes before the restart).
-RESTART_POINTS = {
-    "plan": ("approve_rubric", PLAN_FILE),
-    "library_rag": ("plan", LIBRARY_EVIDENCE_FILE),
-    "research": ("library_rag", WEB_EVIDENCE_FILE),
-    "merge": ("research", EVIDENCE_FILE),
-    "writer": ("merge", draft_file(1)),
-    "evaluate": ("writer", EVALUATIONS_FILE),
+# library_rag and research run in parallel after the plan: restarting from either reruns both,
+# and merge waits for both, so restarting there marks both as done.
+RESTART_POINTS: dict[str, tuple[tuple[str, ...], str]] = {
+    "plan": (("approve_rubric",), PLAN_FILE),
+    "library_rag": (("plan",), LIBRARY_EVIDENCE_FILE),
+    "research": (("plan",), WEB_EVIDENCE_FILE),
+    "merge": (("library_rag", "research"), EVIDENCE_FILE),
+    "writer": (("merge",), draft_file(1)),
+    "evaluate": (("writer",), EVALUATIONS_FILE),
 }
 
 
@@ -174,8 +177,10 @@ def build_graph(
         evidence = state["library_evidence"] + state.get("web_evidence", [])
         if evidence and embed is None:
             raise RuntimeError("there is evidence to merge, but no embedding function")
-        merged, report = merge_evidence(
-            evidence, state["plan"], embed or (lambda texts: []), settings.dedupe_threshold
+        embed_ = embed or (lambda texts: [])
+        merged, report = merge_evidence(evidence, state["plan"], embed_, settings.dedupe_threshold)
+        merged, report.conflicts = find_conflicts(
+            merged, state["plan"], embed_, llm, settings.dedupe_threshold
         )
         save(state, EVIDENCE_FILE, _dump(merged))
         return {"evidence": merged, "merge_report": report}
@@ -244,9 +249,10 @@ def build_graph(
     graph.add_edge(START, "rubric")
     graph.add_edge("rubric", "approve_rubric")
     graph.add_edge("approve_rubric", "plan")
+    # The two evidence branches run in parallel; merge waits for both.
     graph.add_edge("plan", "library_rag")
-    graph.add_edge("library_rag", "research")
-    graph.add_edge("research", "merge")
+    graph.add_edge("plan", "research")
+    graph.add_edge(["library_rag", "research"], "merge")
     graph.add_edge("merge", "writer")
     graph.add_edge("writer", "evaluate")
     graph.add_conditional_edges(
@@ -313,7 +319,7 @@ def restart_run(
         raise RunError(f"can't restart from {stage!r}; choose one of: {', '.join(RESTART_POINTS)}")
     # History is newest first. The earliest match is the first time the run reached the stage
     # (evaluate runs once per round; restarting from it means from the first draft).
-    reached = [s for s in graph.get_state_history(_config(source_run_id)) if s.next == (stage,)]
+    reached = [s for s in graph.get_state_history(_config(source_run_id)) if stage in s.next]
     if not reached:
         if not graph.get_state(_config(source_run_id)).values:
             raise RunError(f"no run named {source_run_id!r}")
@@ -322,14 +328,20 @@ def restart_run(
     values = reached[-1].values
     run_id = run_id or new_run_id(values["brief"])
     before, _ = RESTART_POINTS[stage]
-    graph.update_state(_config(run_id), {**values, "run_id": run_id}, as_node=before)
+    values = {**values, "run_id": run_id}
+    # One update carries the state; the others only mark their node as done (a key can't
+    # be written twice in one step).
+    updates = [StateUpdate(values if n == 0 else {}, node) for n, node in enumerate(before)]
+    graph.bulk_update_state(_config(run_id), [updates])
 
     # Copy the readable files of the stages that won't run again, so the new run's folder
     # tells the whole story.
     source, target = runs_dir / source_run_id, runs_dir / run_id
     target.mkdir(parents=True, exist_ok=True)
+    rerun = [s for s, (node, _) in RESTART_POINTS.items() if node == before] or [stage]
     stages = list(RESTART_POINTS)
-    earlier = [RUBRIC_FILE] + [RESTART_POINTS[s][1] for s in stages[: stages.index(stage)]]
+    first = min(stages.index(s) for s in rerun)
+    earlier = [RUBRIC_FILE] + [RESTART_POINTS[s][1] for s in stages[:first]]
     for name in earlier:
         if (source / name).exists():
             shutil.copy(source / name, target / name)

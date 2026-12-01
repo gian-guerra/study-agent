@@ -128,3 +128,22 @@ def test_report_lists_only_cited_evidence_with_quotes():
     assert "[2] handbook.pdf, p. 2. (quote not verified)" in report
     assert '[3] handbook.pdf, p. 3. "a quote"' in report
     assert "[1] handbook.pdf" not in report  # never cited
+
+
+def test_the_writer_sees_evidence_levels_and_conflicts():
+    from study_agent.state import Conflict
+
+    meta = ev(1, "why").model_copy(
+        update={
+            "evidence_level": "meta-analysis",
+            "conflicts": [
+                Conflict(with_id=2, note="A meta-analysis finds no effect; a trial finds one.")
+            ],
+        }
+    )
+    llm = FakeLLM({"writer": [{"text": "Evidence is mixed [1][2]."}]})
+    write_section(BRIEF, PLAN, RUBRIC, WHY, [meta, ev(2, "why")], llm)
+    prompt = llm.calls[0].messages[-1]["content"]
+    assert "[1] claim 1 (handbook.pdf, p. 1) [meta-analysis]. Quote:" in prompt
+    assert "    Conflicts with [2]: A meta-analysis finds no effect; a trial finds one." in prompt
+    assert "present both sides" in llm.calls[0].messages[0]["content"]

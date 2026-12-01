@@ -42,6 +42,8 @@ def finished_state():
             gaps=["b"],
             sources={"a": {"paper.pdf": 9, "book.pdf": 2}},
             one_sided=["a"],
+            conflicts=2,
+            stronger_kept=3,
         ),
         "draft": Draft(
             sections=[
@@ -67,6 +69,8 @@ def test_the_summary_covers_every_stage():
     assert "40 claims from 30 passages for 8 questions" in text
     assert "6 quotes didn't match" in text
     assert "Merged: 33 claims (7 duplicates)" in text
+    assert "3 duplicates came from another source" in text
+    assert "2 conflicts between sources" in text
     assert "| Mechanisms | 4 | 1 | paper.pdf 9, book.pdf 2 | one-sided |" in text
     assert "| History | | | | gap: no evidence |" in text
     assert "| 1 | 74 | 10 | 3 | 0 | 1 |" in text

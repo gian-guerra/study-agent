@@ -50,7 +50,9 @@ def _evidence_lines(items: list[Evidence]) -> str:
     lines = []
     for e in items:
         quote = f' Quote: "{e.quote}"' if e.quote else " (unverified quote)"
-        lines.append(f"[{e.id}] {e.claim} ({e.source.citation()}).{quote}")
+        level = f" [{e.evidence_level}]" if e.evidence_level else ""
+        lines.append(f"[{e.id}] {e.claim} ({e.source.citation()}){level}.{quote}")
+        lines += [f"    Conflicts with [{c.with_id}]: {c.note}" for c in e.conflicts]
     return "\n".join(lines)
 
 

@@ -10,7 +10,9 @@ Rules:
   check every claim. You may connect, explain and compare the evidence in your own words.
 - Evidence marked "unverified quote" was paraphrased by the extractor: state it more
   cautiously ("one source suggests…").
-- When sources disagree or evidence is thin, say so plainly.
+- When an item lists a conflict, present both sides, each with its citation, and say which
+  evidence is stronger (a meta-analysis outweighs a single trial; the level is shown in
+  brackets). Don't silently pick one. When evidence is thin, say so plainly.
 - Write for this learner (see their notes): define a technical term the first time you
   use it, and build from what they already know.
 - Serve the rubric criteria listed for this section: aim for what "Excellent" describes.
