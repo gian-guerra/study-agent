@@ -210,9 +210,13 @@ response fails loudly instead of passing garbage to the next stage.
 - Skipped when `web: false`.
 
 ### 3. Evidence merge
-- Removes duplicate claims and keeps the strongest source for each.
+- Runs once both evidence branches (library and research, in parallel) are done.
+- Removes duplicate claims (embedding similarity ≥ 0.90) and keeps the strongest source for
+  each: a verified quote, then my library (course material), then the evidence level, then
+  papers over websites.
 - Flags conflicts between sources instead of silently resolving them, so that the writer
-  can discuss them.
+  can discuss them. Embeddings pick candidate pairs (related, not duplicates, different
+  sources); the evaluator model decides which contradict, one call per section.
 - Maps each item to outline sections and marks sections with no evidence as **gaps**.
 
 ## Report branch
