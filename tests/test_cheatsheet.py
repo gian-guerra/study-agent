@@ -166,3 +166,207 @@ def test_each_concept_hears_the_analogies_already_used_and_sources_are_grouped()
     )
     text = render_cheatsheet(BRIEF, sheet, EVIDENCE + [ev(4, "Prestige is earned", kind="paper")])
     assert "[3][4] Joey Cheng (2013). Prestige study. https://doi.org/x. [rct]" in text
+
+
+# --- Check and fix ----------------------------------------------------------------------------
+
+from study_agent.stages.cheatsheet import check_cheatsheet, revise_cheatsheet  # noqa: E402
+from study_agent.state import Cheatsheet, Concept, Question, Term  # noqa: E402
+
+TWO_SECTIONS = Plan(
+    requirements=[],
+    sections=[
+        {
+            "id": "why",
+            "title": "Why we defer",
+            "purpose": "p",
+            "criteria": ["c"],
+            "questions": ["q?"],
+        },
+        {
+            "id": "power",
+            "title": "Status and power",
+            "purpose": "p",
+            "criteria": ["c"],
+            "questions": ["q?"],
+        },
+    ],
+)
+POWER_EVIDENCE = EVIDENCE + [
+    Evidence(
+        id=4,
+        claim="Power can be taken by force",
+        source=Source(kind="library", title="b.pdf", page=1),
+        sections=["power"],
+    )
+]
+
+
+def make(name, plain="Plain words.", definition="It is so [1].", given=(1,)):
+    return Concept(
+        name=name,
+        plain=plain,
+        analogy=f"Like {name}.",
+        definition=definition,
+        example="e [1].",
+        why="w.",
+        evidence=[1],
+        given=list(given),
+    )
+
+
+def sheet(*concepts, glossary=(), questions=()):
+    return Cheatsheet(
+        topic="t",
+        concepts=list(concepts),
+        glossary=[Term(term=t, definition="d") for t in glossary],
+        self_test=[Question(question=q, answer="a [1].", evidence=[1]) for q in questions],
+    )
+
+
+def clean_review(n_concepts: int, review=None):
+    return {"evaluator": [{"verdicts": []}] * n_concepts + [review or {}]}
+
+
+def test_code_catches_jargon_order_length_and_coverage():
+    draft = sheet(
+        make("Status", plain="Status is a kind of prestige."),  # glossary term in plain words
+        make("Prestige", definition="Prestige is earned [1]."),
+        glossary=["prestige"],
+    )
+    draft.concepts[0].definition = "Status rests on Prestige [1]."  # before it's explained
+    check = check_cheatsheet(
+        BRIEF, TWO_SECTIONS, draft, POWER_EVIDENCE, FakeLLM(clean_review(2)), max_words=20
+    )
+    fixes = [(f.target, f.fix) for f in check.fixes]
+    assert (
+        "concept:Status",
+        "'In plain words' uses 'prestige': say it in everyday words, without technical terms.",
+    ) in fixes
+    assert any(
+        t == "concept:Status" and "uses 'Prestige' before that is explained (concept 2)" in f
+        for t, f in fixes
+    )
+    assert any("over the two-page limit of 20" in f for _, f in fixes)
+    assert ("section:power", "No concept covers 'Status and power'.") in fixes
+    assert check.jargon == 2 and check.uncovered == ["power"] and check.words > 20
+
+
+def test_the_evaluator_catches_a_wrong_definition_undefined_terms_and_recall_questions():
+    draft = sheet(
+        make("Status"),
+        glossary=["Status"],
+        questions=["What is status?", "Why do groups defer to the competent?"],
+    )
+    llm = FakeLLM(
+        {
+            "evaluator": [
+                {
+                    "verdicts": [
+                        {
+                            "field": "definition",
+                            "verdict": "wrong",
+                            "explanation": "The evidence says status is respect, not control.",
+                        },
+                        {"field": "example", "verdict": "supported"},
+                    ]
+                },
+                {"undefined_terms": ["dominance", "status"], "recall_questions": [1, 7]},
+            ]
+        }
+    )
+    check = check_cheatsheet(BRIEF, PLAN, draft, EVIDENCE, llm)
+    assert check.unsupported == 1 and check.recall_questions == 1 and check.jargon == 1
+    fixes = {f.fix: f.target for f in check.fixes}
+    assert (
+        fixes[
+            "'definition' is wrong: The evidence says status is respect, not control. "
+            "Correct it to what the evidence says, with its citation."
+        ]
+        == "concept:Status"
+    )
+    assert fixes["Add to the glossary: dominance."] == "extras"  # "status" is already a concept
+    assert any(f.startswith("Self-test questions 1 only test recall") for f in fixes)
+    # The checker sees each concept's evidence, with a different prompt from the writer's.
+    assert "[1] Status is respect and admiration" in llm.calls[0].messages[-1]["content"]
+    assert "Be strict" in llm.calls[0].messages[0]["content"]
+
+
+def test_a_wrong_definition_is_caught_then_fixed():
+    """The issue's done-when: a deliberately wrong definition goes through the loop."""
+    draft = sheet(
+        make("Status", definition="Status is control over resources [1]."),
+        make("Power", definition="Power is control over resources [2].", given=(2,)),
+    )
+    wrong = {
+        "verdicts": [
+            {
+                "field": "definition",
+                "verdict": "wrong",
+                "explanation": "[1] says status is respect and admiration.",
+            }
+        ]
+    }
+    check = check_cheatsheet(
+        BRIEF, PLAN, draft, EVIDENCE, FakeLLM({"evaluator": [wrong, {"verdicts": []}, {}]})
+    )
+    assert [f.target for f in check.fixes] == ["concept:Status"]
+
+    fixed = {
+        "plain": "p",
+        "analogy": "a",
+        "definition": "Status is respect and admiration [1].",
+        "example": "e [1].",
+        "why": "w",
+    }
+    llm = FakeLLM({"writer": [fixed, {"self_test": []}]})
+    revised = revise_cheatsheet(BRIEF, PLAN, draft, EVIDENCE, check, llm)
+    assert revised.concepts[0].definition == "Status is respect and admiration [1]."
+    assert revised.concepts[1] == draft.concepts[1]  # untouched: no fix named it
+    prompt = llm.calls[0].messages[-1]["content"]
+    assert "Revise this existing version" in prompt
+    assert "[1] says status is respect and admiration." in prompt
+    assert "Status is control over resources" in prompt  # the version being revised
+
+    again = check_cheatsheet(BRIEF, PLAN, revised, EVIDENCE, FakeLLM(clean_review(2)))
+    assert again.fixes == []
+
+
+def test_an_uncovered_section_gets_a_concept_and_extras_get_their_fixes():
+    draft = sheet(make("Status"))
+    from study_agent.state import SheetCheck, SheetFix
+
+    check = SheetCheck(
+        fixes=[
+            SheetFix(target="section:power", fix="No concept covers 'Status and power'."),
+            SheetFix(target="extras", fix="Add to the glossary: dominance."),
+        ]
+    )
+    llm = FakeLLM(
+        {
+            "writer": [
+                {
+                    "topic": "t",
+                    "concepts": [
+                        {"name": "Status", "evidence": [1]},  # exists
+                        {"name": "Force", "evidence": [4]},
+                    ],
+                },
+                {
+                    "plain": "p",
+                    "analogy": "a",
+                    "definition": "Power can be taken [4].",
+                    "example": "e",
+                    "why": "w",
+                },
+                {"glossary": [{"term": "dominance", "definition": "d"}]},
+            ]
+        }
+    )
+    revised = revise_cheatsheet(BRIEF, TWO_SECTIONS, draft, POWER_EVIDENCE, check, llm)
+    assert [c.name for c in revised.concepts] == ["Status", "Force"]
+    # The pick only sees that section's evidence.
+    assert "[4] Power can be taken" in llm.calls[0].messages[-1]["content"]
+    assert "[1] Status" not in llm.calls[0].messages[-1]["content"]
+    assert [t.term for t in revised.glossary] == ["dominance"]
+    assert "Add to the glossary: dominance." in llm.calls[2].messages[-1]["content"]

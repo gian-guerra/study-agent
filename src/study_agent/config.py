@@ -104,6 +104,10 @@ class Settings(BaseSettings):
     research_steps_per_question: int = Field(default=8, ge=2)
     research_max_steps: int = Field(default=150, ge=2)
 
+    # The cheatsheet check loop: fix rounds after the first check, and the two-page limit.
+    cheatsheet_rounds: int = Field(default=2, ge=0)
+    cheatsheet_max_words: int = Field(default=1100, ge=200)
+
     dedupe_threshold: float = 0.90
 
     # Evaluator loop: stop when the report scores at least `target_score` (out of 100) with

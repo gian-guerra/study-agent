@@ -252,6 +252,7 @@ class Concept(Model):
     example: str  # a tiny concrete example
     why: str  # why it matters for the goal
     evidence: list[int] = []  # evidence numbers cited by this concept
+    given: list[int] = []  # the evidence it was written from (for checks and rewrites)
 
 
 class Link(Model):
@@ -291,6 +292,25 @@ class Cheatsheet(Model):
         ids += [n for c in self.confusions for n in c.evidence]
         ids += [n for q in self.self_test for n in q.evidence]
         return sorted(set(ids))
+
+
+class SheetFix(Model):
+    """One specific fix. `target` says what gets rewritten: a concept (by name), the
+    extras (links, confusions, glossary, self-test), or a section that needs a concept."""
+
+    target: str  # "concept:<name>", "extras" or "section:<id>"
+    fix: str
+
+
+class SheetCheck(Model):
+    """One round of checking a cheatsheet, for the fix loop and the run summary."""
+
+    fixes: list[SheetFix] = []
+    unsupported: int = 0  # definitions and examples the cited evidence doesn't support
+    jargon: int = 0  # terms used before they are defined, or never defined
+    recall_questions: int = 0  # self-test questions that only test recall
+    uncovered: list[str] = []  # outline sections no concept draws on
+    words: int = 0
 
 
 # --- Brief -----------------------------------------------------------------------------------
@@ -346,3 +366,4 @@ class State(TypedDict, total=False):
     evaluations: list[Evaluation]  # one per revision round; the last is the current one
     stop_reason: str  # why the evaluator loop stopped
     cheatsheet: Cheatsheet  # the study branch, when the brief asks for one
+    cheatsheet_checks: list[SheetCheck]  # one per check round
