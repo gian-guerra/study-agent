@@ -277,11 +277,17 @@ writer loop doesn't block it.
   glossary, ready to import into Anki.
 
 ### S2. Cheatsheet check
-- **Accuracy:** every technical definition and example matches a cited evidence item.
-- **Coverage:** every rubric criterion and outline section appears.
-- **Readability:** no technical term is used before it is defined, and the length stays
-  within the two-page limit.
-- On failure, sends specific fixes back to S1, with a maximum of 2 rounds.
+- **Accuracy:** every technical definition and example matches a cited evidence item. The
+  evaluator model checks each concept against the evidence it was written from:
+  oversimplified, unsupported or wrong.
+- **Coverage:** every outline section with evidence is drawn on by a concept (code, from
+  each concept's evidence → its sections). Criteria are covered through their sections.
+- **Readability:** in code, no glossary term in "in plain words", no concept named before
+  it is explained, at most ~1,100 words (two pages). The evaluator lists jargon missing from
+  the glossary and self-test questions that only test recall.
+- On failure, sends specific fixes back to S1, with a maximum of 2 rounds. Fixes are
+  targeted: a concept fix rewrites that concept only, glossary and self-test fixes rerun
+  the extras, an uncovered section gets a new concept from its own evidence.
 
 ## Relationship with `not_trust_me_bro`
 

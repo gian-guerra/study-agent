@@ -34,7 +34,12 @@ from study_agent import state as state_module
 from study_agent.config import Settings
 from study_agent.llm import LLM
 from study_agent.rubric import load_rubric, render_rubric
-from study_agent.stages.cheatsheet import render_cheatsheet, write_cheatsheet
+from study_agent.stages.cheatsheet import (
+    check_cheatsheet,
+    render_cheatsheet,
+    revise_cheatsheet,
+    write_cheatsheet,
+)
 from study_agent.stages.evaluator import evaluate, next_step, revise
 from study_agent.stages.library_rag import Library, gather_library_evidence, library_sources
 from study_agent.stages.merge import Embed, find_conflicts, merge_evidence
@@ -235,12 +240,23 @@ def build_graph(
         brief = state["brief"]
         if "cheatsheet" not in brief.outputs or not state["evidence"]:
             return {}
-        sheet = write_cheatsheet(brief, state["plan"], state["evidence"], llm)
+        plan, evidence = state["plan"], state["evidence"]
+        sheet = write_cheatsheet(brief, plan, evidence, llm)
+        # Check, fix what the check names, check again: at most `cheatsheet_rounds` fixes.
+        checks = []
+        for round_ in range(settings.cheatsheet_rounds + 1):
+            check = check_cheatsheet(
+                brief, plan, sheet, evidence, llm, settings.cheatsheet_max_words
+            )
+            checks.append(check)
+            if not check.fixes or round_ == settings.cheatsheet_rounds:
+                break
+            sheet = revise_cheatsheet(brief, plan, sheet, evidence, check, llm)
         path = settings.outputs_dir / brief.slug / CHEATSHEET_FILE
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(render_cheatsheet(brief, sheet, state["evidence"]))
         save(state, "cheatsheet.json", sheet.model_dump_json(indent=2))
-        return {"cheatsheet": sheet}
+        return {"cheatsheet": sheet, "cheatsheet_checks": checks}
 
     def finalize(state: State) -> State:
         brief = state["brief"]

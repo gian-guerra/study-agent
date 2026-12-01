@@ -531,18 +531,19 @@ def test_library_and_web_evidence_are_gathered_in_parallel_and_merged(tmp_path: 
     assert (tmp_path / "r1" / WEB_EVIDENCE_FILE).exists()
 
 
-class WriterByType(FakeLLM):
-    """The writer and the cheatsheet run in parallel and both use the writer role, so the
-    order of their calls varies. This answers writer calls by the type they ask for."""
+class ByType(FakeLLM):
+    """The report and the cheatsheet run in parallel and share the writer and evaluator
+    roles, so the order of their calls varies. This answers by the type a call asks for."""
 
-    def __init__(self, responses, writer: dict[str, list]):
+    def __init__(self, responses, typed: dict[str, list]):
         super().__init__(responses)
-        self.typed = {name: FakeLLM({"writer": queue}) for name, queue in writer.items()}
+        self.typed = typed
 
     def complete(self, role, messages, response_model):
-        if role == "writer":
-            return self.typed[response_model.__name__].complete(role, messages, response_model)
-        return super().complete(role, messages, response_model)
+        queue = self.typed.get(response_model.__name__)
+        if queue is None:
+            return super().complete(role, messages, response_model)
+        return FakeLLM({role: [queue.pop(0)]}).complete(role, messages, response_model)
 
 
 def test_the_cheatsheet_branch_runs_next_to_the_report(tmp_path: Path):
@@ -557,13 +558,18 @@ def test_the_cheatsheet_branch_runs_next_to_the_report(tmp_path: Path):
         "example": "e",
         "why": "w",
     }
-    llm = WriterByType(
-        {"planner": [plan_for(*ids)], "cheap": [EXTRACTION], "evaluator": passing_evaluation()},
-        writer={
+    score, citation_check = passing_evaluation()
+    llm = ByType(
+        {"planner": [plan_for(*ids)], "cheap": [EXTRACTION]},
+        typed={
             "SectionText": [{"text": "Creatine raises phosphocreatine [1]."}],
+            "RubricScores": [score],
+            "SectionCheck": [citation_check],
             "ConceptPlan": [{"topic": "t", "concepts": [{"name": "PCr", "evidence": [1]}]}],
             "ConceptText": [concept],
             "Extras": [{"self_test": [{"question": "q?", "answer": "PCr rises [1]."}]}],
+            "ConceptCheck": [{"verdicts": []}],
+            "SheetReview": [{}],
         },
     )
     library = FakeLibrary({"What is creatine?": [creatine_chunk()]})
@@ -573,6 +579,8 @@ def test_the_cheatsheet_branch_runs_next_to_the_report(tmp_path: Path):
     assert [c.name for c in result.state["cheatsheet"].concepts] == ["PCr"]
     sheet = (tmp_path / "outputs" / brief.slug / CHEATSHEET_FILE).read_text()
     assert "### 1. PCr" in sheet and "It raises PCr [1]." in sheet
+    (check,) = result.state["cheatsheet_checks"]  # clean on the first check: no fix round
+    assert check.fixes == []
     assert (tmp_path / "outputs" / brief.slug / REPORT_FILE).exists()
 
 

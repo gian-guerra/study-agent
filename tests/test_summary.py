@@ -110,3 +110,23 @@ def test_the_summary_reports_the_cheatsheet():
     )
     assert "Concepts without a citation: B." in text
     assert "evidence it wasn't given: [9]" in text
+
+    from study_agent.state import SheetCheck, SheetFix
+
+    state["cheatsheet_checks"] = [
+        SheetCheck(
+            unsupported=2,
+            jargon=3,
+            recall_questions=4,
+            uncovered=["x"],
+            words=900,
+            fixes=[SheetFix(target="extras", fix="f")] * 9,
+        ),
+        SheetCheck(
+            jargon=1, words=850, fixes=[SheetFix(target="extras", fix="Add to the glossary: ATP.")]
+        ),
+    ]
+    text = render_summary(state, Usage())
+    assert "| 1 | 2 | 3 | 4 | 1 | 900 | 9 |" in text
+    assert "| 2 | 0 | 1 | 0 | 0 | 850 | 1 |" in text
+    assert "Still open after the last round:\n\n- Add to the glossary: ATP." in text

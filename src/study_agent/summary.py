@@ -150,6 +150,21 @@ def _cheatsheet(state: State) -> list[str]:
         lines.append(f"- ⚠ Concepts without a citation: {', '.join(uncited)}.")
     if sheet.invalid_citations:
         lines.append(f"- Removed citations to evidence it wasn't given: {sheet.invalid_citations}.")
+    checks = state.get("cheatsheet_checks") or []
+    if checks:
+        lines += [
+            "",
+            "| Check | Unsupported | Jargon | Recall questions | Uncovered | Words | Fixes |",
+            "|---|---|---|---|---|---|---|",
+        ]
+        lines += [
+            f"| {n} | {c.unsupported} | {c.jargon} | {c.recall_questions} "
+            f"| {len(c.uncovered)} | {c.words} | {len(c.fixes)} |"
+            for n, c in enumerate(checks, 1)
+        ]
+        if checks[-1].fixes:
+            lines += ["", "Still open after the last round:", ""]
+            lines += [f"- {f.fix}" for f in checks[-1].fixes[:8]]
     return lines
 
 
