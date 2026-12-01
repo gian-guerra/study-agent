@@ -238,6 +238,61 @@ class Evaluation(Model):
         return round(sum(weights.get(s.criterion, 0) * s.score for s in self.scores) * 10, 1)
 
 
+# --- Cheatsheet ------------------------------------------------------------------------------
+
+
+class Concept(Model):
+    """One key concept, built up from easy to precise. Only the analogy is the model's own:
+    everything else that states a fact cites evidence."""
+
+    name: str = Field(min_length=1)
+    plain: str  # the idea in everyday words
+    analogy: str  # teaching help, not a claim
+    definition: str  # the precise technical definition
+    example: str  # a tiny concrete example
+    why: str  # why it matters for the goal
+    evidence: list[int] = []  # evidence numbers cited by this concept
+
+
+class Link(Model):
+    source: str  # concept name
+    target: str  # concept name
+    how: str  # "causes", "is measured by", "is a kind of"…
+
+
+class Confusion(Model):
+    confusion: str  # "Status is not power"
+    because: str  # why they differ
+    evidence: list[int] = []
+
+
+class Term(Model):
+    term: str
+    definition: str
+
+
+class Question(Model):
+    question: str
+    answer: str
+    evidence: list[int] = []
+
+
+class Cheatsheet(Model):
+    topic: str  # the topic in one sentence
+    concepts: list[Concept]
+    links: list[Link] = []
+    confusions: list[Confusion] = []
+    glossary: list[Term] = []
+    self_test: list[Question] = []
+    invalid_citations: list[int] = []  # cited numbers that weren't evidence, removed
+
+    def cited(self) -> list[int]:
+        ids = [n for c in self.concepts for n in c.evidence]
+        ids += [n for c in self.confusions for n in c.evidence]
+        ids += [n for q in self.self_test for n in q.evidence]
+        return sorted(set(ids))
+
+
 # --- Brief -----------------------------------------------------------------------------------
 
 Output = Literal["report", "cheatsheet"]
@@ -290,3 +345,4 @@ class State(TypedDict, total=False):
     draft: Draft
     evaluations: list[Evaluation]  # one per revision round; the last is the current one
     stop_reason: str  # why the evaluator loop stopped
+    cheatsheet: Cheatsheet  # the study branch, when the brief asks for one
