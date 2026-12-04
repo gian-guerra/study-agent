@@ -22,6 +22,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from uuid import UUID, uuid4
 
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from langgraph.checkpoint.sqlite import SqliteSaver
@@ -319,6 +320,7 @@ class RunResult:
     state: State
     paused_at: str | None  # the node waiting for me, or None when the run finished
     rubric_path: Path | None = None  # set when paused for rubric approval
+    trace_id: UUID | None = None  # this invocation's root run in LangSmith, when tracing
 
 
 def new_run_id(brief: Brief, now: datetime | None = None) -> str:
@@ -329,18 +331,32 @@ def _config(run_id: str) -> dict:
     return {"configurable": {"thread_id": run_id}}
 
 
-def _result(graph: CompiledStateGraph, run_id: str) -> RunResult:
+def _invoke(graph: CompiledStateGraph, value, run_id: str, kind: str) -> RunResult:
+    """Run the graph from `value`. The trace is named after the run, and the shared
+    `thread_id` groups a run's start, resumes and reruns into one LangSmith thread."""
+    trace_id = uuid4()
+    config = _config(run_id) | {
+        "run_id": trace_id,
+        "run_name": f"{kind} {run_id}",
+        "metadata": {"run_id": run_id, "kind": kind},
+    }
+    graph.invoke(value, config)
+    return _result(graph, run_id, trace_id)
+
+
+def _result(graph: CompiledStateGraph, run_id: str, trace_id: UUID | None = None) -> RunResult:
     snapshot = graph.get_state(_config(run_id))
     if not snapshot.next:
-        return RunResult(run_id, snapshot.values, None)
+        return RunResult(run_id, snapshot.values, None, trace_id=trace_id)
     payload = snapshot.interrupts[0].value if snapshot.interrupts else {}
     path = payload.get("rubric_path")
-    return RunResult(run_id, snapshot.values, snapshot.next[0], Path(path) if path else None)
+    return RunResult(
+        run_id, snapshot.values, snapshot.next[0], Path(path) if path else None, trace_id
+    )
 
 
 def start_run(graph: CompiledStateGraph, brief: Brief, run_id: str) -> RunResult:
-    graph.invoke({"brief": brief, "run_id": run_id}, _config(run_id))
-    return _result(graph, run_id)
+    return _invoke(graph, {"brief": brief, "run_id": run_id}, run_id, "run")
 
 
 def restart_run(
@@ -383,8 +399,7 @@ def restart_run(
         if (source / name).exists():
             shutil.copy(source / name, target / name)
 
-    graph.invoke(None, _config(run_id))
-    return _result(graph, run_id)
+    return _invoke(graph, None, run_id, f"rerun from {stage}")
 
 
 def resume_run(graph: CompiledStateGraph, run_id: str) -> RunResult:
@@ -393,5 +408,4 @@ def resume_run(graph: CompiledStateGraph, run_id: str) -> RunResult:
         raise RunError(f"no run named {run_id!r}")
     if not snapshot.next:
         raise RunError(f"run {run_id!r} has already finished")
-    graph.invoke(Command(resume=True), _config(run_id))
-    return _result(graph, run_id)
+    return _invoke(graph, Command(resume=True), run_id, "resume")

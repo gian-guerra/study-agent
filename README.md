@@ -99,6 +99,29 @@ SA_WRITER_MODEL=openai/gpt-6-luna uv run sa …  # change one phase only
 
 For your own profiles, copy `models.toml`, edit it and set `SA_MODELS_FILE`.
 
+## Tracing
+
+Runs can be traced in [LangSmith](https://smith.langchain.com): every stage, every model call
+(with its prompt, reply, tokens and cost) and every research tool call, nested as they ran.
+Tracing is off by default. To turn it on, create an API key in LangSmith and add it to `.env`:
+
+```bash
+LANGSMITH_TRACING=true
+LANGSMITH_API_KEY=lsv2_...
+# LANGSMITH_PROJECT=study-agent   # the default
+```
+
+`uv run sa config` shows whether tracing is on. In LangSmith:
+
+- **Traces**: one per command (`run`, `resume`, `rerun from …`), named after the run ID.
+- **Threads**: a run's start, resumes and reruns together, under its run ID.
+- **Feedback**: each finished run's metrics, such as `rubric_score`, `citation_problems`,
+  `research_reads`, `cheatsheet_words` and `cost_usd`, to compare runs side by side.
+
+Traces include the prompts, and so the passages from your library and the pages the agent
+read. To keep them out of LangSmith and send only the structure, timings and token counts,
+also set `LANGSMITH_HIDE_INPUTS=true` and `LANGSMITH_HIDE_OUTPUTS=true`.
+
 ## Status
 
 Iteration 1 works: cited, rubric-checked reports from the local library. Next: web research

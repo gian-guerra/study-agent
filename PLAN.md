@@ -328,6 +328,7 @@ study-agent/
 │   ├── brief.py            # parse brief front matter + body
 │   ├── state.py            # State, Evidence, Plan, Evaluation, Cheatsheet models
 │   ├── graph.py            # LangGraph wiring, branches, rubric interrupt
+│   ├── tracing.py          # LangSmith tracing and run metrics (optional)
 │   ├── stages/
 │   │   ├── planner.py
 │   │   ├── library_rag.py  # adapter over not_trust_me_bro.Retriever
@@ -352,6 +353,16 @@ study-agent/
 
 Saving a **state snapshot after every stage** to `runs/` means any stage can be re-run
 on its own while debugging, without paying for the whole pipeline again.
+
+## Observability
+
+Optional tracing in LangSmith (`tracing.py`), off unless `LANGSMITH_TRACING` and
+`LANGSMITH_API_KEY` are set. LangGraph traces the nodes; the LiteLLM calls, the research
+tools and library retrieval are wrapped with `@traceable`, so one trace shows every stage,
+model call (tokens, cost, model) and tool call, nested. Each research question gets its own
+span. A finished run's headline numbers (`run_metrics`) go to its trace as feedback, which
+is where the evaluation set (milestone 5) compares runs. `summary.md` stays the offline
+record: tracing adds detail, it doesn't replace it.
 
 ## Build order
 

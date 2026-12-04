@@ -3,11 +3,13 @@
 import os
 from pathlib import Path
 from typing import Annotated
+from uuid import UUID
 
 import typer
 from dotenv import load_dotenv
 from not_trust_me_bro.embeddings import Embedder
 
+from study_agent import tracing
 from study_agent.brief import BriefError, load_brief
 from study_agent.config import get_library_settings, get_settings
 from study_agent.graph import (
@@ -27,8 +29,10 @@ from study_agent.stages.library_rag import LibraryError, open_library
 from study_agent.stages.planner import PlannerError, make_plan, rubric_for
 from study_agent.stages.research import Toolbox
 from study_agent.state import Criterion, Plan
-from study_agent.summary import render_summary
+from study_agent.summary import render_summary, run_metrics
 from study_agent.tools import http_client
+
+_tracing_missing_key = False  # LANGSMITH_TRACING=true without a key; set by main()
 
 app = typer.Typer(
     help="A study and research agent: a cited report and a cheatsheet from a brief.",
@@ -106,6 +110,7 @@ def _run(step, approve: bool = False, origin: str = "") -> None:
     settings = get_settings()
     llm = LiteLLMClient.from_settings(settings)
     with (
+        tracing.tracing(settings.profile),
         checkpointer(settings.runs_dir) as checkpoints,
         open_library(get_library_settings()) as library,
         http_client() as client,
@@ -153,6 +158,18 @@ def _run(step, approve: bool = False, origin: str = "") -> None:
                 "  (Anki: File → Import)"
             )
         typer.echo(f"  Run files: {settings.runs_dir / result.run_id}")
+        _log_metrics(result.trace_id, result.run_id, run_metrics(state, llm.usage))
+
+
+def _log_metrics(trace_id: UUID | None, run_id: str, metrics: dict[str, float]) -> None:
+    if not (tracing.enabled() and trace_id):
+        return
+    try:
+        tracing.log_metrics(trace_id, metrics)
+    except Exception as e:  # observability must never fail a finished run
+        typer.secho(f"  ⚠ couldn't send the metrics to LangSmith: {e}", fg="yellow")
+        return
+    typer.echo(f"  Trace: LangSmith project {tracing.project()!r}, thread {run_id}")
 
 
 def _print_rubric(rubric: list[Criterion], topic: str, label: str) -> None:
@@ -200,6 +217,13 @@ def config() -> None:
         typer.echo("  web_search: Tavily")
     else:
         typer.secho("  web_search: ⚠ needs TAVILY_API_KEY (free at tavily.com)", fg="yellow")
+    typer.secho("tracing: LangSmith", bold=True)
+    if tracing.enabled():
+        typer.echo(f"  on, project {tracing.project()!r}")
+    elif _tracing_missing_key:
+        typer.secho("  ⚠ LANGSMITH_TRACING is on but LANGSMITH_API_KEY isn't set", fg="yellow")
+    else:
+        typer.echo("  off (set LANGSMITH_TRACING=true and LANGSMITH_API_KEY to turn it on)")
 
 
 def _print_usage(usage: Usage) -> None:
@@ -217,4 +241,6 @@ def _print_usage(usage: Usage) -> None:
 def main() -> None:
     # Puts provider keys from `.env` into the environment, where LiteLLM looks for them.
     load_dotenv()
+    global _tracing_missing_key
+    _tracing_missing_key = tracing.configure()
     app()
