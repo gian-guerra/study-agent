@@ -13,6 +13,7 @@ import re
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 
+from langsmith import traceable
 from not_trust_me_bro.config import Settings as LibrarySettings
 from not_trust_me_bro.rag import Rag, open_rag
 from not_trust_me_bro.retrieval import RetrievedChunk, Retriever
@@ -22,6 +23,7 @@ from weaviate.exceptions import WeaviateStartUpError
 from study_agent.llm import LLM
 from study_agent.prompts import load_prompt
 from study_agent.state import Brief, Evidence, LibraryReport, Model, Plan, Source
+from study_agent.tracing import retriever_outputs
 
 # (question, sources or None for the whole library) -> passages, best first
 Retrieve = Callable[[str, list[str] | None], list[RetrievedChunk]]
@@ -72,6 +74,7 @@ class Library:
     def sources(self) -> list[str]:
         return list(self._open().sources())
 
+    @traceable(run_type="retriever", name="library", process_outputs=retriever_outputs)
     def retrieve(self, question: str, sources: list[str] | None) -> list[RetrievedChunk]:
         rag, s = self._open(), self.settings
         return Retriever(rag.store, rag.embedder).retrieve(

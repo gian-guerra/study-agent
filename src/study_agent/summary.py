@@ -197,3 +197,32 @@ def _usage(usage: Usage) -> list[str]:
 
 def _short(title: str, limit: int = 40) -> str:
     return title if len(title) <= limit else title[: limit - 1].rstrip() + "…"
+
+
+def run_metrics(state: State, usage: Usage) -> dict[str, float]:
+    """The run's headline numbers, for LangSmith feedback: one value per key, so runs can be
+    compared and charted there. Stages that didn't run leave their keys out."""
+    metrics: dict[str, float] = {
+        "cost_usd": round(usage.cost, 4),
+        "model_calls": len(usage.calls),
+        "model_seconds": round(sum(c.seconds for c in usage.calls), 1),
+    }
+    if evidence := state.get("evidence"):
+        metrics["evidence_claims"] = len(evidence)
+    if research := state.get("research_report"):
+        metrics |= {
+            "research_searches": research.searches,
+            "research_reads": research.reads,
+            "research_tool_errors": research.tool_errors,
+        }
+    if evaluations := state.get("evaluations"):
+        last = evaluations[-1]
+        metrics |= {
+            "rubric_score": round(sum(s.score for s in last.scores) / len(last.scores), 2),
+            "citation_problems": last.citation_problems,
+            "revision_rounds": len(evaluations),
+        }
+    if checks := state.get("cheatsheet_checks"):
+        metrics["cheatsheet_open_fixes"] = len(checks[-1].fixes)
+        metrics["cheatsheet_words"] = checks[-1].words
+    return metrics

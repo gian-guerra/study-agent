@@ -22,6 +22,7 @@ import litellm
 from pydantic import BaseModel, ValidationError
 
 from study_agent.config import ModelConfig, Profile, Role, Settings
+from study_agent.tracing import llm_extra, traced_completion
 
 litellm.suppress_debug_info = True
 
@@ -194,7 +195,13 @@ class LiteLLMClient:
 
         start = time.monotonic()
         try:
-            response = self.completion(model=config.model, messages=messages, **kwargs)
+            response = traced_completion(
+                self.completion,
+                config.model,
+                messages,
+                **kwargs,
+                langsmith_extra=llm_extra(role, config.model),
+            )
         except litellm.AuthenticationError:
             raise MissingKeyError(
                 f"the {role} role ({config.model}): the provider rejected the API key"

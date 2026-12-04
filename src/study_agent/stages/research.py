@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 import httpx
+from langsmith import trace
 from pydantic import model_validator
 
 from study_agent.llm import LLM, Message
@@ -27,6 +28,7 @@ from study_agent.tools.arxiv import arxiv_search
 from study_agent.tools.europepmc import paper_search
 from study_agent.tools.web import fetch_page, web_search
 from study_agent.tools.wikipedia import wikipedia_lookup
+from study_agent.tracing import tool
 
 SEARCHES = {
     "paper_search": "peer-reviewed papers and preprints (Europe PMC: medicine, nutrition, "
@@ -65,15 +67,17 @@ class Toolbox:
     @classmethod
     def live(cls, client: httpx.Client, web: bool) -> "Toolbox":
         search = {
-            "paper_search": lambda q: paper_search(client, q),
-            "arxiv_search": lambda q: arxiv_search(client, q),
+            "paper_search": tool("paper_search", lambda query: paper_search(client, query)),
+            "arxiv_search": tool("arxiv_search", lambda query: arxiv_search(client, query)),
         }
         if web:  # only with a Tavily key
-            search["web_search"] = lambda q: web_search(client, q)
+            search["web_search"] = tool("web_search", lambda query: web_search(client, query))
         return cls(
             search=search,
-            wikipedia=lambda q: wikipedia_lookup(client, q),
-            fetch=lambda url: fetch_page(client, url),
+            wikipedia=tool(
+                "wikipedia_lookup", lambda query: wikipedia_lookup(client, query), pages=True
+            ),
+            fetch=tool("fetch_page", lambda url: fetch_page(client, url), pages=True),
         )
 
 
@@ -106,7 +110,8 @@ def gather_web_evidence(
             continue
         # This question's share of what's left, so the last sections still get some.
         budget = min(steps_per_question, max(2, left // (len(questions) - n)), left)
-        _research(run, section, question, budget)
+        with trace(f"research: {question}", "chain", inputs={"question": question}):
+            _research(run, section, question, budget)
     return run.evidence, run.report
 
 
