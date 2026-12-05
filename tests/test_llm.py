@@ -156,6 +156,10 @@ def test_local_models_need_no_keys():
     [
         (litellm.APIConnectionError("refused", "ollama", "qwen3:14b"), "Is Ollama running"),
         (litellm.NotFoundError("no model", "qwen3:14b", "ollama"), "ollama pull qwen3:14b"),
+        (
+            litellm.BadRequestError("Invalid schema for response_format", "qwen3:14b", "ollama"),
+            "planner role .* rejected the request: .*Invalid schema",
+        ),
     ],
 )
 def test_provider_errors_become_readable(error: Exception, message: str):

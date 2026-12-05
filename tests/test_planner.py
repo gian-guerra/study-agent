@@ -106,3 +106,13 @@ def test_plan_still_invalid_after_the_fix_fails_loudly():
     llm = FakeLLM({"planner": [incomplete, incomplete]})
     with pytest.raises(PlannerError, match="still invalid"):
         make_plan(OS, OS.rubric, llm)
+
+
+def test_generated_levels_become_the_criterion_levels():
+    criteria = [
+        {**c, "levels": [{"level": "Excellent", "text": "names each mechanism"}]} if n == 0 else c
+        for n, c in enumerate(RUBRIC_DRAFT["criteria"])
+    ]
+    rubric = RubricDraft.model_validate({"criteria": criteria}).to_criteria()
+    assert rubric[0].levels == {"Excellent": "names each mechanism"}
+    assert rubric[1].levels == {}
