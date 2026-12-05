@@ -206,6 +206,10 @@ class LiteLLMClient:
                 else ""
             )
             raise LLMError(f"the {role} role: model {config.model} not found.{hint}") from None
+        except litellm.BadRequestError as e:  # e.g. a schema the provider doesn't accept
+            raise LLMError(
+                f"the {role} role ({config.model}) rejected the request: {e.message}"
+            ) from None
         except litellm.APIConnectionError as e:
             where = config.api_base or "its default address"
             hint = " Is Ollama running?" if config.model.startswith("ollama") else ""

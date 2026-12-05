@@ -18,13 +18,19 @@ class PlannerError(RuntimeError):
 # --- Rubric ----------------------------------------------------------------------------------
 
 
+class LevelDraft(Model):
+    level: str  # e.g. "Excellent"
+    text: str
+
+
 class CriterionDraft(Model):
-    """A criterion as the model writes it: a whole-number weight, no id."""
+    """A criterion as the model writes it: a whole-number weight, no id. Levels are a list,
+    not a dict: OpenAI's strict structured outputs reject free-form objects."""
 
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1)
     weight: int = Field(ge=1, le=100)  # percent
-    levels: dict[str, str] = {}
+    levels: list[LevelDraft] = []
 
 
 class RubricDraft(Model):
@@ -46,7 +52,7 @@ class RubricDraft(Model):
                 name=c.name,
                 description=c.description,
                 weight=c.weight / total,
-                levels=c.levels,
+                levels={lv.level: lv.text for lv in c.levels},
             )
             for c in self.criteria
         ]
